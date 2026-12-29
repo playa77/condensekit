@@ -94,12 +94,16 @@ def main() -> int:
         str(ROOT / "installer" / "condensekit_hermes.py"),
     ])
 
-    artifacts = [executable, archive]
+    installer_script = RELEASE / "install.sh"
+    shutil.copy2(ROOT / "install.sh", installer_script)
+    installer_script.chmod(0o755)
+
+    artifacts = [executable, archive, installer_script]
     sums = RELEASE / "SHA256SUMS"
     lines = [f"{sha256(path)}  {path.name}" for path in sorted(artifacts, key=lambda p: p.name)]
     sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    print(f"\nCondenseKit {label} artifacts:")
+    print(f"\nCondenseKit {label} artifacts (install.sh is served from the same tag):")
     for path in sorted(RELEASE.iterdir()):
         print(f"  {path.name}  ({path.stat().st_size / (1024 * 1024):.2f} MiB)")
     return 0

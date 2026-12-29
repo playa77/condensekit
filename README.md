@@ -28,7 +28,24 @@ No CondenseKit server, account, telemetry or database is used.
 
 ## Install
 
-This repository is a **unified Hermes plugin package**: `plugin.yaml` and `dashboard/` provide the agent-side backend, and `desktop/plugin.js` is the already-built desktop half. Installed users do not need Node.js; release archives ship the built `desktop/plugin.js`. Building this checkout requires Node.js. To build from source:
+This repository is a **unified Hermes plugin package**: `plugin.yaml` and `dashboard/` provide the agent-side backend, and `desktop/plugin.js` is the already-built desktop half. Installed users do not need Node.js; release archives ship the built `desktop/plugin.js`.
+
+### Release candidate executable (Linux x86_64)
+
+Download the `condensekit-hermes-<version>-linux-x86_64` executable and its checksum from the GitHub release, then:
+
+```bash
+chmod +x condensekit-hermes-1.0.0rc1-linux-x86_64
+./condensekit-hermes-1.0.0rc1-linux-x86_64 --version
+./condensekit-hermes-1.0.0rc1-linux-x86_64 info
+./condensekit-hermes-1.0.0rc1-linux-x86_64 install
+```
+
+The executable is a self-contained offline **installer** that carries the complete plugin payload, not a standalone copy of Hermes. It writes to `$HERMES_HOME/plugins/condensekit` by default (`--hermes-home PATH` overrides), refuses to replace an existing installation unless `--force` is given, and only ever force-replaces a directory identified as CondenseKit. `extract DESTINATION` unpacks without installing. It never enables the plugin or changes Hermes config, dependencies or keys; follow its printed next steps.
+
+### Build the plugin from source
+
+Building this checkout requires Node.js. To build from source:
 
 1. Build the small install tree. This keeps `.venv`, `node_modules`, tests and authored UI source out of the package Hermes copies:
 
@@ -140,6 +157,9 @@ uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/ruff check condensekit_plugin tests
 .venv/bin/mypy condensekit_plugin
 
+# Linux x86_64 release artifacts: executable installer, plugin zip, SHA256SUMS
+.venv/bin/python scripts/build-release.py
+
 npm ci
 npm run build       # regenerate desktop/plugin.js
 npm run check       # verify bundle and runtime import allowlist
@@ -166,9 +186,11 @@ condensekit_plugin/         Python backend (no Hermes-private imports)
   service.py, api.py        composition root and FastAPI routes
 desktop/src/                authored React/JSX UI source
 desktop/plugin.js           generated, committed Hermes ESM plugin
-scripts/                    desktop build, bundle-import checks and clean package assembly
+installer/                  PyInstaller offline installer source
+scripts/                    desktop build, bundle-import checks, clean package and release assembly
 tests/                      Python and browser-independent UI tests
 docs/adr/                   host-substitution and batch decisions
+docs/releases/              release-candidate notes and verification record
 docs/condensekit.md         product requirements
 ```
 

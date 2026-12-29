@@ -13,6 +13,7 @@ htmlcov/
 node_modules/
 desktop/.build/
 desktop/*.map
+build/
 dist/
 
 # Local runtime state and secrets

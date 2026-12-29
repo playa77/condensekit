@@ -1,6 +1,6 @@
 [project]
 name = "condensekit"
-version = "1.0.0"
+version = "1.0.0rc1"
 description = "CondenseKit workbench plugin for Hermes Desktop"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,6 +25,7 @@ dev = [
   "mypy>=1.13,<2",
   "fastapi>=0.115,<1",
   "python-multipart>=0.0.9,<1",
+  "pyinstaller>=6.11,<7",
 ]
 
 [tool.setuptools.packages.find]

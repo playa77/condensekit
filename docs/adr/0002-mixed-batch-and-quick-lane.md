@@ -1,0 +1,39 @@
+# ADR 0002: A persistent mixed batch plus a separate quick lane
+
+- Status: accepted
+- Date: 2026-12-29
+- Requirement links: PRD P-06, FR-07–FR-30; approved expansion
+
+## Context
+
+The original product processed one selected folder or one paste at a time. The
+requested batch accepts arbitrary sources and operations in one queue. The
+editor also needs quick translation and proofreading that should not wait
+behind a long batch.
+
+## Decision
+
+A batch entry pairs one operation with one or more sources. Folder recipes
+expand when a run starts, using the original immediate-child, whitelist and
+self-exclusion rules. The run snapshots entries, expands and deduplicates work,
+then executes strictly one model or Hermes child at a time. Folder children and
+Web/YouTube captures are resolved before execution.
+
+Quick editor transforms use a dedicated lane limited to one active request.
+The batch worker remains sequential. Both lanes share engines and limits but
+own disjoint writes: quick transforms append working-document revisions; batch
+work writes immutable deliverables (or commits a new working revision for a
+queued paste transform).
+
+File translation and proofreading are added as non-destructive deliverables:
+`<stem>.en.md`, `<stem>.de.md` and `<stem>.proofread.md`. These names join the
+scan exclusion list because CondenseKit emits them.
+
+## Consequences
+
+- Up to two model requests may be in flight: the sequential batch's current
+  request and one quick editor request. Hermes children remain serialized by
+  the batch worker.
+- A cross-process lease prevents two gateway processes from running batches.
+- Existing outputs are skipped rather than overwritten. Research slugs and
+  analysis run trees are allocated uniquely for batch work.

@@ -738,6 +738,7 @@ function createApi(ctx) {
     bootstrap: () => request("/bootstrap"),
     getSettings: () => request("/settings"),
     saveSettings: (body) => request("/settings", { method: "PUT", body }),
+    resetSettings: () => request("/settings/reset", { method: "POST", body: {} }),
     revealKey: (target) => request("/settings/reveal", { method: "POST", body: { target } }),
     addEntry: (entry) => request("/batch/entries", { method: "POST", body: { entry } }),
     deleteEntry: (id) => request(`/batch/entries/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -749,6 +750,7 @@ function createApi(ctx) {
     getLogs: (after, limit = 300) => request(`/logs?after=${encodeURIComponent(after)}&limit=${encodeURIComponent(limit)}`),
     listWorkdocs: () => request("/workdocs"),
     createWorkdoc: (body) => request("/workdocs", { method: "POST", body }),
+    deleteWorkdoc: (id) => request(`/workdocs/${encodeURIComponent(id)}`, { method: "DELETE" }),
     getWorkdoc: (id, revision) => request(`/workdocs/${encodeURIComponent(id)}${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`),
     saveWorkdoc: (id, body) => request(`/workdocs/${encodeURIComponent(id)}`, { method: "PUT", body }),
     transformWorkdoc: (id, body) => request(`/workdocs/${encodeURIComponent(id)}/transform`, { method: "POST", body }),
@@ -1229,6 +1231,8 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
   const [composerStatus, setComposerStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showNewPaste, setShowNewPaste] = useState(false);
+  const hydrated = useRef(false);
+  const destinationRestored = useRef(false);
   const extensions = useMemo(() => normalizeExtensions(boot?.extensions), [boot?.extensions]);
   const activeFolder = grantedFolders.find((folder) => folder.id === browseFolderId) || null;
   const activeListing = activeFolder ? listings[activeFolder.id] : null;
@@ -1243,6 +1247,35 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
   const hasWorkdoc = Boolean(workdocId);
   const allowedOps = allowedOperationsFor(hasWorkdoc);
   const activeListingLoading = Boolean(activeListing?.loading);
+  useEffect(() => {
+    if (hydrated.current || !boot?.settings) return;
+    hydrated.current = true;
+    const settings = boot.settings;
+    if (Array.isArray(settings.last_ratios)) {
+      const allowed = new Set(TARGET_RATIOS.map((option) => option.value));
+      const restored = settings.last_ratios.map((value) => `${value}x`).filter((value) => allowed.has(value));
+      if (restored.length) setRatios(restored);
+    }
+    if (Number.isInteger(settings.last_words_target) && settings.last_words_target >= 20) {
+      setWordTarget(String(settings.last_words_target));
+    } else {
+      setWordTarget("");
+    }
+    if (typeof settings.last_web_url === "string") setUrlText(settings.last_web_url);
+    if (typeof settings.last_youtube_url === "string") setYoutubeText(settings.last_youtube_url);
+  }, [boot]);
+  useEffect(() => {
+    if (destinationRestored.current || !boot?.settings?.last_folder || !grantedFolders.length) return;
+    const match = grantedFolders.find((folder) => folder.path === boot.settings.last_folder);
+    if (match) {
+      destinationRestored.current = true;
+      setDestinationFolder(match);
+    }
+  }, [boot, grantedFolders]);
+  function persistSetting(patch) {
+    void api.saveSettings(patch).catch(() => {
+    });
+  }
   useEffect(() => {
     if (hasWorkdoc && (operation === "translate" || operation === "proofread")) {
       setOperation("summarize");
@@ -1321,6 +1354,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
       }
       if (!result.folder) return;
       rememberFolder(result.folder);
+      persistSetting({ last_folder: result.folder.path });
       setBrowseFolderId(result.folder.id);
       setCheckedPaths([]);
       void loadFolder(result.folder);
@@ -1356,6 +1390,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
       }
       if (!result.folder) return;
       rememberFolder(result.folder);
+      persistSetting({ last_folder: result.folder.path });
       setDestinationFolder(result.folder);
     } catch (err) {
       setFilesError(errorMessage(err));
@@ -1363,6 +1398,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
   }
   function useFolderAsDestination(folder) {
     rememberFolder(folder);
+    persistSetting({ last_folder: folder.path });
     setDestinationFolder(folder);
   }
   function addSources(nextSources) {
@@ -1390,7 +1426,14 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
     addSources([{ kind: "folder", path: activeFolder.path }]);
   }
   function toggleRatio(value) {
-    setRatios((prev) => prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]);
+    const next = ratios.includes(value) ? ratios.filter((item) => item !== value) : [...ratios, value];
+    setRatios(next);
+    persistSetting({ last_ratios: next.map((tag) => Number.parseInt(tag, 10)).sort((a, b) => a - b) });
+  }
+  function changeWordTarget(value) {
+    setWordTarget(value);
+    const parsed = parseWordTarget(value);
+    if (!parsed.error && parsed.value !== null) persistSetting({ last_words_target: parsed.value });
   }
   async function handlePasteCreated(created) {
     const summary = summaryFromDoc(created);
@@ -1608,6 +1651,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
               className: "ck-input ck-textarea",
               value: urlText,
               onChange: (event) => setUrlText(event.target.value),
+              onBlur: () => persistSetting({ last_web_url: urlText }),
               placeholder: "https://example.com/article",
               rows: 2,
               "aria-describedby": "ck-urls-hint"
@@ -1630,6 +1674,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
               className: "ck-input ck-textarea",
               value: youtubeText,
               onChange: (event) => setYoutubeText(event.target.value),
+              onBlur: () => persistSetting({ last_youtube_url: youtubeText }),
               placeholder: "https://www.youtube.com/watch?v=… or 11-character ID",
               rows: 2,
               "aria-describedby": "ck-youtube-hint"
@@ -1790,7 +1835,7 @@ function BatchComposer({ ctx, api, boot, workdocs, setWorkdocs, refreshWorkdocs,
                 max: "10000",
                 step: "1",
                 value: wordTarget,
-                onChange: (event) => setWordTarget(event.target.value),
+                onChange: (event) => changeWordTarget(event.target.value),
                 placeholder: "0"
               }
             ),
@@ -2199,10 +2244,14 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
   const [historyDoc, setHistoryDoc] = useState(null);
   const [historyRevId, setHistoryRevId] = useState("");
   const [showNewPaste, setShowNewPaste] = useState(false);
+  const hydrated = useRef(false);
+  const destinationRestored = useRef(false);
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const quickPollBusy = useRef(false);
+  const savingRef = useRef(false);
   const selectedDocIdRef = useRef("");
   useEffect(() => {
     selectedDocIdRef.current = selectedDocId;
@@ -2280,21 +2329,26 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
     setEditorError("");
     setEditorStatus("Reverted unsaved edits.");
   }
-  async function saveDoc() {
-    if (!doc || saving) return;
+  async function saveDoc({ automatic = false } = {}) {
+    if (!doc || savingRef.current) return null;
+    savingRef.current = true;
+    const snapshot = editorText;
     setSaving(true);
-    setEditorError("");
-    setEditorStatus("");
+    if (!automatic) {
+      setEditorError("");
+      setEditorStatus("");
+    }
     try {
-      const saved = await api.saveWorkdoc(doc.id, { text: editorText, parent: doc.head_rev });
+      const saved = await api.saveWorkdoc(doc.id, { text: snapshot, parent: doc.head_rev });
       setDoc(saved);
-      setEditorText(saved.text ?? editorText);
-      setSavedText(saved.text ?? editorText);
+      setEditorText((current) => current === snapshot ? saved.text ?? snapshot : current);
+      setSavedText(saved.text ?? snapshot);
       setConflict(null);
       setHistoryDoc(null);
       setHistoryRevId("");
-      setEditorStatus("Saved.");
+      setEditorStatus(automatic ? "Autosaved on disk." : "Saved.");
       void refreshWorkdocs();
+      return saved;
     } catch (err) {
       const info = parseApiError(err);
       if (info.status === 409) {
@@ -2302,10 +2356,19 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
       } else {
         setEditorError(info.message);
       }
+      return null;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
+  useEffect(() => {
+    if (!doc || !dirty || saving || conflict) return void 0;
+    const dispose = ctx.setTimeout(() => {
+      void saveDoc({ automatic: true });
+    }, 750);
+    return typeof dispose === "function" ? dispose : void 0;
+  }, [ctx, doc, dirty, editorText, savedText, saving, conflict]);
   async function reloadAfterConflict() {
     if (!doc) return;
     setDocLoading(true);
@@ -2326,6 +2389,27 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
       setDocLoading(false);
     }
   }
+  async function deleteCurrentDoc() {
+    if (!doc || quickBusy) return;
+    setEditorError("");
+    try {
+      await api.deleteWorkdoc(doc.id);
+      setConfirmDelete(false);
+      setSelectedDocId("");
+      setDoc(null);
+      setEditorText("");
+      setSavedText("");
+      setConflict(null);
+      setProposed(null);
+      setQuickJob(null);
+      setHistoryDoc(null);
+      setHistoryRevId("");
+      setEditorStatus("Deleted the working document and its revision history.");
+      void refreshWorkdocs();
+    } catch (err) {
+      setEditorError(errorMessage(err));
+    }
+  }
   async function copyEditorText() {
     if (copying) return;
     setCopying(true);
@@ -2341,17 +2425,26 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
   }
   async function startTransform(operation) {
     if (!doc) return setEditorError("Select a working document first.");
-    if (dirty) {
-      setEditorError("Save or discard your unsaved changes before translating or proofreading.");
+    if (quickBusy) return;
+    if (conflict) {
+      setEditorError("Resolve the revision conflict before translating or proofreading.");
       return;
     }
-    if (quickBusy) return;
     setEditorError("");
     setEditorStatus("");
     try {
+      let activeDoc = doc;
+      if (dirty) {
+        if (savingRef.current) {
+          setEditorError("An autosave is in progress. Try the action again in a moment.");
+          return;
+        }
+        activeDoc = await saveDoc({ automatic: true });
+        if (!activeDoc) return;
+      }
       const target = operation === "translate" ? translateTarget : "auto";
       const job = await api.transformWorkdoc(doc.id, {
-        parent: doc.head_rev,
+        parent: activeDoc.head_rev,
         operation,
         target
       });
@@ -2547,7 +2640,11 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
             children: showNewPaste ? "Close new paste" : "New paste"
           }
         ),
-        /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => void refreshWorkdocs(), children: "Refresh list" })
+        /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => void refreshWorkdocs(), children: "Refresh list" }),
+        doc && !quickBusy ? !confirmDelete ? /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", "data-variant": "danger", onClick: () => setConfirmDelete(true), children: "Delete document…" }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", "data-variant": "danger", onClick: () => void deleteCurrentDoc(), children: "Confirm delete + history" }),
+          /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => setConfirmDelete(false), children: "Keep" })
+        ] }) : null
       ] })
     ] }),
     showNewPaste ? /* @__PURE__ */ jsx(
@@ -2624,6 +2721,9 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
                 className: "ck-input ck-textarea-code",
                 value: editorText,
                 onChange: (event) => setEditorText(event.target.value),
+                onBlur: () => {
+                  if (dirty && !conflict) void saveDoc({ automatic: true });
+                },
                 spellCheck: true,
                 disabled: quickBusy,
                 "aria-describedby": "ck-editor-dirty-hint"
@@ -2679,7 +2779,7 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
                 className: "ck-btn",
                 onClick: () => void startTransform("translate"),
                 disabled: quickBusy || saving,
-                title: dirty ? "Save or discard changes before translating" : "Translate the saved document",
+                title: dirty ? "Saves current edits, then translates them" : "Translate the saved document",
                 children: "Translate"
               }
             ),
@@ -2690,7 +2790,7 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
                 className: "ck-btn",
                 onClick: () => void startTransform("proofread"),
                 disabled: quickBusy || saving,
-                title: dirty ? "Save or discard changes before proofreading" : "Proofread the saved document",
+                title: dirty ? "Saves current edits, then proofreads them" : "Proofread the saved document",
                 children: "Proofread"
               }
             ),
@@ -2836,6 +2936,7 @@ function App({ ctx }) {
   const [runBusy, setRunBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [quickActive, setQuickActive] = useState(false);
+  const [resetArmed, setResetArmed] = useState(false);
   const aliveRef = useRef(false);
   const pollBusyRef = useRef(false);
   const logsBusyRef = useRef(false);
@@ -3003,6 +3104,18 @@ function App({ ctx }) {
     logLinesRef.current = [];
     setLogs([]);
   }
+  async function resetCorruptConfiguration() {
+    setResetArmed(false);
+    setActionError("");
+    try {
+      const saved = await api.resetSettings();
+      setBoot((prev) => prev ? { ...prev, settings: saved, config_error: "" } : prev);
+      setActionStatus("Configuration reset to defaults. Enter provider keys in Settings.");
+      void refreshBootstrap({ silent: true });
+    } catch (err) {
+      setActionError(errorMessage(err));
+    }
+  }
   const settings = boot?.settings || null;
   const providers = settings?.providers || {};
   const activeProviderId = settings?.active_provider || "openrouter";
@@ -3073,6 +3186,19 @@ function App({ ctx }) {
       connError
     ] }) : null,
     actionError ? /* @__PURE__ */ jsx("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: actionError }) : null,
+    boot?.config_error || settings?.config_error ? /* @__PURE__ */ jsxs("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: [
+      /* @__PURE__ */ jsx("strong", { children: "Configuration could not be read." }),
+      " ",
+      boot.config_error || settings.config_error,
+      " The file has not been overwritten; it may contain provider keys.",
+      !resetArmed ? /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => setResetArmed(true), children: "Reset to defaults…" }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+        " ",
+        "Reset discards the unreadable file and all stored keys.",
+        " ",
+        /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-variant": "danger", "data-size": "small", onClick: () => void resetCorruptConfiguration(), children: "Confirm reset" }),
+        /* @__PURE__ */ jsx("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => setResetArmed(false), children: "Cancel" })
+      ] })
+    ] }) : null,
     !boot ? /* @__PURE__ */ jsx("div", { className: "ck-empty", children: connError ? "Could not load the CondenseKit backend." : "Loading CondenseKit…" }) : /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx(
         BatchComposer,

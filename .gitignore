@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / bundled plugin
+node_modules/
+desktop/.build/
+desktop/*.map
+dist/
+
+# Local runtime state and secrets
+.env
+.env.*
+*.pem
+*.key
+config.json
+logs/
+research/
+
+# Editors and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store

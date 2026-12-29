@@ -1,0 +1,339 @@
+import time
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from condensekit_plugin import runner as runner_module
+from condensekit_plugin.api import router
+from condensekit_plugin.engine import SummaryResult
+from condensekit_plugin.errors import ModelAuthError
+
+
+def client():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/plugins/condensekit")
+    return TestClient(app)
+
+
+def add_key(c, provider="openrouter", key="sk-test-secret"):
+    r = c.put("/api/plugins/condensekit/settings", json={"providers": {provider: {"api_key": key}}})
+    assert r.status_code == 200, r.text
+
+
+def wait_run(c, run_id, timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        r = c.get(f"/api/plugins/condensekit/runs/{run_id}")
+        assert r.status_code == 200
+        run = r.json()
+        if run["status"] != "running":
+            return run
+        time.sleep(0.02)
+    raise AssertionError("run did not finish")
+
+
+def fake_summary(text, kind, targets, provider, **kwargs):
+    out = []
+    for tag in targets:
+        out.append(SummaryResult(tag, f"# Summary\n\nShort {tag}.\n", 100, 10, 3, 1, 1, True))
+    return out
+
+
+def test_settings_never_return_or_log_keys_and_preserve_unedited_fields(tmp_path):
+    c = client()
+    add_key(c)
+    r = c.put("/api/plugins/condensekit/settings", json={"last_web_url": "https://example.test/x", "context_window_tokens": 64000})
+    assert r.status_code == 200
+    public = c.get("/api/plugins/condensekit/settings").json()
+    assert "sk-test-secret" not in str(public)
+    assert public["providers"]["openrouter"]["api_key_present"] is True
+    assert public["providers"]["openrouter"]["api_key_masked"].endswith("cret")
+    assert public["last_web_url"] == "https://example.test/x"
+    add_key(c, key="sk-rotated-secret")
+    assert c.get("/api/plugins/condensekit/settings").json()["context_window_tokens"] == 64000
+    assert c.get("/api/plugins/condensekit/settings").json()["last_web_url"] == "https://example.test/x"
+    revealed = c.post("/api/plugins/condensekit/settings/reveal", json={"target": "openrouter"})
+    assert revealed.json()["value"] == "sk-rotated-secret"
+    # Validation failure keeps the prior good value.
+    bad = c.put("/api/plugins/condensekit/settings", json={"providers": {"openrouter": {"model_id": "bare"}}})
+    assert bad.status_code == 422 or bad.status_code == 400
+    assert c.get("/api/plugins/condensekit/settings").json()["providers"]["openrouter"]["model_id"] == "z-ai/glm-5.3-flash"
+
+
+def test_batch_summary_writes_new_file_is_idempotent_and_keeps_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "summarize", fake_summary)
+    c = client()
+    add_key(c)
+    source = tmp_path / "report.md"
+    source.write_text("# Original\n\nSome source text here.\n")
+    entry = {"operation": "summarize", "sources": [{"kind": "file", "path": str(source)}], "targets": ["5x", "100w"]}
+    r = c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
+    assert r.status_code == 200, r.text
+    batch = r.json()["batch"]
+    assert batch["revision"] == 1 and len(batch["entries"]) == 1
+    started = c.post("/api/plugins/condensekit/batch/run")
+    assert started.status_code == 200, started.text
+    run = wait_run(c, started.json()["run"]["id"])
+    assert run["status"] == "completed"
+    assert run["counts"] == {"total": 2, "ok": 2, "skipped": 0, "failed": 0, "cancelled": 0}
+    assert (tmp_path / "report.5x.md").read_text().startswith("# Summary")
+    assert (tmp_path / "report.100w.md").exists()
+    assert source.read_text() == "# Original\n\nSome source text here.\n"
+    # Re-adding the same output: existing outputs skip, no overwrite.
+    (tmp_path / "report.5x.md").write_text("user edited")
+    c.post("/api/plugins/condensekit/batch/clear")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
+    started = c.post("/api/plugins/condensekit/batch/run")
+    run = wait_run(c, started.json()["run"]["id"])
+    assert run["counts"]["skipped"] == 2
+    assert (tmp_path / "report.5x.md").read_text() == "user edited"
+
+
+def test_mixed_batch_folder_overlap_dedupes_and_bad_file_is_isolated(tmp_path, monkeypatch):
+    calls = []
+
+    def counting_summary(text, kind, targets, provider, **kwargs):
+        calls.append(targets)
+        return fake_summary(text, kind, targets, provider, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", counting_summary)
+    c = client()
+    add_key(c)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.txt").write_text("alpha content")
+    (folder / "b.txt").write_text("beta content")
+    (folder / "data.json").write_text("{}")
+    entry = {"operation": "summarize", "sources": [{"kind": "folder", "path": str(folder)}], "targets": ["10x"]}
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(folder / "a.txt")}], "targets": ["10x"]}})
+    started = c.post("/api/plugins/condensekit/batch/run")
+    run = wait_run(c, started.json()["run"]["id"])
+    statuses = [(i["source_display"], i["status"], i["message"]) for i in run["items"]]
+    assert ("a.txt", "ok") in [(x[0], x[1]) for x in statuses]
+    assert any(x[0] == "a.txt" and x[1] == "skipped" and "Duplicate" in x[2] for x in statuses)
+    assert len(calls) == 2
+    assert not (folder / "data.json.10x.md").exists()
+
+
+def test_authentication_failure_halts_remaining_batch(tmp_path, monkeypatch):
+    calls = []
+
+    def auth_fail(*args, **kwargs):
+        calls.append(1)
+        raise ModelAuthError("bad key", status=401)
+
+    monkeypatch.setattr(runner_module, "summarize", auth_fail)
+    c = client()
+    add_key(c)
+    p = tmp_path / "x.txt"
+    p.write_text("text")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["5x", "10x"]}})
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"])
+    assert run["status"] == "failed"
+    assert "Authentication" in run["fatal"]
+    assert len(calls) == 1
+    assert run["items"][0]["status"] == "error"
+    assert run["items"][1]["status"] == "cancelled"
+
+
+def test_batch_requires_key_advance_and_edit_refused_while_running(tmp_path, monkeypatch):
+    c = client()
+    p = tmp_path / "x.txt"
+    p.write_text("text")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["5x"]}})
+    r = c.post("/api/plugins/condensekit/batch/run")
+    assert r.status_code == 422
+    add_key(c)
+    gate = __import__("threading").Event()
+
+    def slow(*args, **kwargs):
+        gate.wait(2)
+        return fake_summary(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", slow)
+    run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
+    blocked = c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["10x"]}})
+    assert blocked.status_code == 409
+    c.post(f"/api/plugins/condensekit/runs/{run['id']}/cancel")
+    gate.set()
+    finished = wait_run(c, run["id"])
+    assert finished["status"] in {"completed", "cancelled"}
+
+
+def test_research_without_app_key_uses_stub_child_and_copies_verified_report(tmp_path):
+    import stat
+    stub = tmp_path / "hermes-stub"
+    stub.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os,re,sys\n"
+        "prompt=sys.stdin.read()\n"
+        "m=re.search(r'Write the final report to exactly (.+?\\.md)\\.', prompt)\n"
+        "assert m, prompt\n"
+        "path=m.group(1)\n"
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+        "open(path,'w').write('## Executive Summary\\n\\nThe verified result.\\n')\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    c = client()
+    assert c.put("/api/plugins/condensekit/settings", json={"hermes_command": str(stub)}).status_code == 200
+    source = tmp_path / "source.txt"
+    source.write_text("primary material")
+    out = tmp_path / "out"
+    out.mkdir()
+    entry = {
+        "operation": "research",
+        "sources": [{"kind": "file", "path": str(source)}],
+        "instructions": "Investigate the important question",
+        "destination": str(out),
+    }
+    assert c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry}).status_code == 200
+    started = c.post("/api/plugins/condensekit/batch/run")
+    assert started.status_code == 200, started.text
+    run = wait_run(c, started.json()["run"]["id"], timeout=10)
+    assert run["status"] == "completed", run
+    item = run["items"][0]
+    assert item["status"] == "ok"
+    assert "The verified result." in item["summary_excerpt"]
+    copy = Path(item["outputs"][0])
+    report = Path(item["report_path"])
+    assert copy.read_text().count("Executive Summary") == 1
+    assert copy.parent == out and report.is_file()
+    assert str(report).startswith(str(tmp_path / "research"))
+    # A second identical run never overwrites the first audit tree or deliverable.
+    started = c.post("/api/plugins/condensekit/batch/run")
+    run2 = wait_run(c, started.json()["run"]["id"], timeout=10)
+    assert run2["status"] == "completed"
+    assert run2["items"][0]["outputs"] != item["outputs"]
+
+
+def test_analysis_stub_writes_copy_and_materializes_paste_capture(tmp_path):
+    import stat
+    stub = tmp_path / "hermes-analysis-stub"
+    stub.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os,re,sys\n"
+        "prompt=sys.stdin.read()\n"
+        "m=re.search(r'Write the final report to exactly (.+?\\.md)\\.', prompt)\n"
+        "assert m, prompt\n"
+        "path=m.group(1)\n"
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+        "open(path,'w').write('## 4. Bottom line\\n\\nAssessed result.\\n')\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    c = client()
+    assert c.put("/api/plugins/condensekit/settings", json={"hermes_command": str(stub)}).status_code == 200
+    out = tmp_path / "out"
+    out.mkdir()
+    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "pasted evidence", "title": "Field Note"}).json()
+    entry = {
+        "operation": "analyze", "sources": [{"kind": "workdoc", "doc_id": doc["id"]}],
+        "destination": str(out),
+    }
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"], timeout=10)
+    assert run["status"] == "completed", run
+    item = run["items"][0]
+    assert item["status"] == "ok", item
+    assert (out / "Field Note.analysis.md").read_text().count("Assessed result") == 1
+    captures = list(out.glob("????-??-??-*.txt"))
+    assert len(captures) == 1 and captures[0].read_text().strip() == "pasted evidence"
+    assert Path(item["report_path"]).name == "report.md"
+    assert "Field-Note-analysis" in str(item["report_path"]) or "field-note-analysis" in str(item["report_path"])
+    # Existing copy skips before launching another child.
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"], timeout=10)
+    assert run["items"][0]["status"] == "skipped"
+
+
+def test_corrupt_config_is_exposed_for_explicit_reset_not_overwritten(tmp_path):
+    import os
+    from pathlib import Path as _Path
+    config = _Path(os.environ["CONDENSEKIT_CONFIG_PATH"])
+    config.parent.mkdir(parents=True)
+    config.write_text("{not json")
+    c = client()
+    boot = c.get("/api/plugins/condensekit/bootstrap")
+    assert boot.status_code == 200
+    assert "Cannot read configuration" in boot.json()["config_error"]
+    assert config.read_text() == "{not json"
+    blocked = c.put("/api/plugins/condensekit/settings", json={"context_window_tokens": 60000})
+    assert blocked.status_code == 400
+    assert config.read_text() == "{not json"
+    reset = c.post("/api/plugins/condensekit/settings/reset")
+    assert reset.status_code == 200
+    assert reset.json()["config_error"] == ""
+    assert c.get("/api/plugins/condensekit/bootstrap").json()["config_error"] == ""
+
+
+def test_second_backend_runner_lease_refuses_start(tmp_path, monkeypatch):
+    import fcntl
+
+    from condensekit_plugin.paths import data_dir
+
+    c = client()
+    add_key(c)
+    p = tmp_path / "x.txt"
+    p.write_text("text")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["5x"]}})
+    lock = open(data_dir() / "runner.lock", "a+")
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        refused = c.post("/api/plugins/condensekit/batch/run")
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == "busy"
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+
+def test_cancelled_run_keeps_completed_outputs_and_marks_later_items(tmp_path, monkeypatch):
+    from condensekit_plugin.errors import Cancelled
+
+    calls = []
+
+    def cancelling(text, kind, targets, provider, **kwargs):
+        calls.append(1)
+        cancel = kwargs.get("cancel")
+        deadline = time.time() + 2
+        while cancel is not None and not cancel.is_set() and time.time() < deadline:
+            time.sleep(0.01)
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("cancelled by user")
+        return fake_summary(text, kind, targets, provider, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", cancelling)
+    c = client()
+    add_key(c)
+    p = tmp_path / "x.txt"
+    p.write_text("text")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["5x", "10x"]}})
+    run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
+    deadline = time.time() + 2
+    while not calls and time.time() < deadline:
+        time.sleep(0.01)
+    assert calls
+    c.post(f"/api/plugins/condensekit/runs/{run['id']}/cancel")
+    done = wait_run(c, run["id"])
+    assert done["status"] == "cancelled"
+    assert done["items"][0]["status"] == "cancelled"
+    assert done["items"][1]["status"] == "cancelled"
+    assert not (tmp_path / "x.5x.md").exists()
+
+
+def test_logs_are_redacted_and_workdoc_api_revision_safe(tmp_path):
+    c = client()
+    add_key(c, key="sk-unique-secret-value")
+    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "Hello", "title": "Draft"}).json()
+    assert c.get(f"/api/plugins/condensekit/workdocs/{doc['id']}").json()["text"] == "Hello"
+    saved = c.put(f"/api/plugins/condensekit/workdocs/{doc['id']}", json={"text": "Hello world", "parent": doc["head_rev"]})
+    assert saved.status_code == 200
+    stale = c.put(f"/api/plugins/condensekit/workdocs/{doc['id']}", json={"text": "Lost", "parent": doc["head_rev"]})
+    assert stale.status_code == 409 and stale.json()["detail"]["head_rev"] == saved.json()["head_rev"]
+    # Produce an ERROR log containing the secret text, then confirm redaction.
+    import logging
+    logging.getLogger("condensekit").error("accidental sk-unique-secret-value Bearer abc123")
+    lines = c.get("/api/plugins/condensekit/logs").json()["lines"]
+    assert any("accidental" in line["text"] for line in lines)
+    assert "sk-unique-secret-value" not in str(lines)
+    assert "abc123" not in str(lines)

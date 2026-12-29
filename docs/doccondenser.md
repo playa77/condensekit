@@ -1,11 +1,11 @@
-# DocCondenser — Clean-Room Product Requirements Document
+# condensekit — Clean-Room Product Requirements Document
 
 | Field | Value |
 | --- | --- |
 | Document ID | DC-PRD-001 |
 | Version | 1.0.0 |
 | Date | 2026-12-29 |
-| Status | Draft for review |
+| Status | Approved |
 | Analysis method | Software architecture analysis (codebase reverse engineering) |
 | Source revision | `a92a2a2` on branch `fix/reasoning-effort-and-timeout`, package version 1.2.0, 433 tests passing |
 | Classification | Clean-room architecture and requirements specification |
@@ -28,13 +28,13 @@
 
 ### 1.1 Purpose
 
-This PRD is the clean-room baseline for an independent implementation, rewrite, or major evolution of DocCondenser. It describes what the product does, how its layers fit together, what its external contracts are, and what constraints protect the user's documents and secrets. It is written so a new codebase can be built from it without copying the reference implementation.
+This PRD is the clean-room baseline for an independent implementation, rewrite, or major evolution of condensekit. It describes what the product does, how its layers fit together, what its external contracts are, and what constraints protect the user's documents and secrets. It is written so a new codebase can be built from it without copying the reference implementation.
 
 ### 1.2 System under analysis
 
 | Attribute | Value | Evidence |
 | --- | --- | --- |
-| Product | DocCondenser | E-001 |
+| Product | condensekit | E-001 |
 | Category | Single-user desktop document condensation workbench | E-001, E-005 |
 | Primary platform | Ubuntu Linux, x86_64 desktop | E-034 |
 | Stack | Python 3.12–3.13, PySide6 (Qt 6) | E-001, E-034 |
@@ -72,7 +72,7 @@ This PRD is the clean-room baseline for an independent implementation, rewrite, 
 
 ### 2.1 Product vision
 
-DocCondenser is a private, single-user Ubuntu desktop workbench that turns local documents, pasted text, web pages, and YouTube transcripts into Markdown at requested lengths. It delegates heavier evidence work — intelligence analysis and deep research — to the user's own Hermes agent sessions. It requires no server, database, account system, telemetry, or cloud storage: everything persistent lives in local files chosen by the user.
+condensekit is a private, single-user Ubuntu desktop workbench that turns local documents, pasted text, web pages, and YouTube transcripts into Markdown at requested lengths. It delegates heavier evidence work — intelligence analysis and deep research — to the user's own Hermes agent sessions. It requires no server, database, account system, telemetry, or cloud storage: everything persistent lives in local files chosen by the user.
 
 ### 2.2 Target user and operating context
 
@@ -307,13 +307,13 @@ The application shall resolve the configured Hermes CLI command (default `hermes
 The application shall ship two provider presets, OpenRouter and OpenCode Go. Each provider profile shall carry its own label, base URL, API key, and model identifier. Defaults: OpenRouter base URL `https://openrouter.ai/api/v1` with default model `z-ai/glm-5.3-flash`; OpenCode Go base URL `https://opencode.ai/inference/go/openai/v1` with default model `glm-5.3-flash`. Model identifiers are per provider because the gateways do not share a namespace: an OpenRouter identifier must be vendor-prefixed with a slash; an OpenCode Go identifier must be bare. Invalid shapes shall be rejected at save time, and legacy single-model configurations shall be migrated on load. Previous shipped stale OpenCode Go base URLs shall be repaired on load while custom URLs are preserved. The active provider's model field is edited in Settings; the inactive provider's model identifier is preserved. *(E-020)*
 
 **FR-24 — OpenAI-compatible request contract.**
-Model calls shall issue `POST {base_url}/chat/completions` with a bearer authorization header, JSON content type, JSON accept header, and self-identifying User-Agent `doccondenser/1.0`. OpenCode Go requests shall additionally carry a stable per-run session header, with a fresh session identifier for each summarization, transform, suggestion, or chunked run. Request bodies shall contain the model identifier, one system message, one user message, temperature 0.2, and a low reasoning-effort setting on every request. Only HTTPS base URLs shall be allowed, except plain HTTP to localhost, 127.0.0.1, or ::1. The response content shall be taken from the first choice's assistant message; malformed payloads shall raise a typed error. *(E-022, E-024)*
+Model calls shall issue `POST {base_url}/chat/completions` with a bearer authorization header, JSON content type, JSON accept header, and self-identifying User-Agent `condensekit/1.0`. OpenCode Go requests shall additionally carry a stable per-run session header, with a fresh session identifier for each summarization, transform, suggestion, or chunked run. Request bodies shall contain the model identifier, one system message, one user message, temperature 0.2, and a low reasoning-effort setting on every request. Only HTTPS base URLs shall be allowed, except plain HTTP to localhost, 127.0.0.1, or ::1. The response content shall be taken from the first choice's assistant message; malformed payloads shall raise a typed error. *(E-022, E-024)*
 
 **FR-25 — Transport retry and failure classification.**
 HTTP 401/403 shall raise an authentication error that is never retried and halts the remaining batch to avoid guaranteed-bad requests. HTTP 429 and 5xx shall be retried up to three times with cancellation-aware waits of 1, 2, and 4 seconds, then surfaced as a rate-limit or API error. Connection and timeout failures shall be retried up to two times. An HTTP 200 with null or empty content (for example a reasoning model spending its budget on reasoning only) shall be retried once, then surfaced as an empty-content error. Malformed payloads and other non-2xx statuses shall fail without retry. The default per-request timeout shall be 300 seconds, configurable from 10 to 600 seconds. *(E-023)*
 
 **FR-26 — Configuration persistence and validation.**
-Configuration shall be stored as a JSON object at `~/.config/doccondenser/config.json` (overridable through an environment variable). The schema version shall be 2; older version-1 files shall migrate on read (single ratio lists, legacy single model identifiers). Additive fields absent from older files shall load with documented defaults. Saving shall validate the complete configuration, reject out-of-range values, reject missing provider entries, reject malformed model identifiers, and write atomically. The file shall be created with mode 0600 and its directory with mode 0700 from the moment of creation, so a crash can never expose keys. A corrupt or unreadable configuration shall produce a startup error dialog offering reset to defaults or exit. The full field table appears in §6.4. *(E-020, E-021)*
+Configuration shall be stored as a JSON object at `~/.config/condensekit/config.json` (overridable through an environment variable). The schema version shall be 2; older version-1 files shall migrate on read (single ratio lists, legacy single model identifiers). Additive fields absent from older files shall load with documented defaults. Saving shall validate the complete configuration, reject out-of-range values, reject missing provider entries, reject malformed model identifiers, and write atomically. The file shall be created with mode 0600 and its directory with mode 0700 from the moment of creation, so a crash can never expose keys. A corrupt or unreadable configuration shall produce a startup error dialog offering reset to defaults or exit. The full field table appears in §6.4. *(E-020, E-021)*
 
 **FR-27 — Settings dialog.**
 Settings shall expose: active provider; each provider's base URL and masked API key with an optional show-all toggle; model identifier for the active provider; context window tokens; ratio tolerance percentage; maximum ratio retries; request timeout seconds; Exa API key (masked); and Hermes CLI command. Validation failures shall show a visible warning and keep the dialog open. Saving shall merge edited fields into the loaded configuration and shall never reset unedited fields such as a stored YouTube URL. *(E-030, E-031)*
@@ -333,7 +333,7 @@ The Cancel control shall request cooperative cancellation of the active worker. 
 Progress shall be reported through the worker's progress signal, with the progress bar reflecting completed target steps where targets exist; fetch stages and Hermes-delegated runs report progress through timestamped log lines. Log lines shall use the local time, name a source and optional `@tag`, and use the status words `OK`, `SKIPPED`, `ERROR`, `CANCELLED`, or `FATAL`. Each completed batch shall log counts of succeeded, skipped, and failed items and whether it was cancelled. Successful summary lines shall include actual words, target words, and an off-target warning when tolerance was missed. Analysis and research log lines shall include the deliverable paths and an extracted summary line. *(E-030, E-032)*
 
 **FR-32 — Diagnostic logging and secret redaction.**
-The application shall log to a rotating file at `~/.local/state/doccondenser/app.log` (2 MB per file, three backups, overridable by an environment variable) and to standard error. Default level shall be INFO, with DEBUG enabled by an environment variable. Every log handler and the logger itself shall pass records through a redaction filter that replaces all configured provider keys and the Exa key with `[REDACTED]` and scrubs bearer tokens, including keys added or rotated after startup. Keys shall never appear in status output, written outputs, or log lines. *(E-021, E-032)*
+The application shall log to a rotating file at `~/.local/state/condensekit/app.log` (2 MB per file, three backups, overridable by an environment variable) and to standard error. Default level shall be INFO, with DEBUG enabled by an environment variable. Every log handler and the logger itself shall pass records through a redaction filter that replaces all configured provider keys and the Exa key with `[REDACTED]` and scrubs bearer tokens, including keys added or rotated after startup. Keys shall never appear in status output, written outputs, or log lines. *(E-021, E-032)*
 
 ### 4.8 Packaging and launch
 
@@ -441,7 +441,7 @@ The application has no database. The following in-memory records and local files
 
 ### 6.4 Configuration schema
 
-Location: `~/.config/doccondenser/config.json`; environment override supported for the config path. File mode 0600, directory mode 0700. Schema version 2; older files migrate on load; saves always write schema 2.
+Location: `~/.config/condensekit/config.json`; environment override supported for the config path. File mode 0600, directory mode 0700. Schema version 2; older files migrate on load; saves always write schema 2.
 
 | Setting | Type and range | Default | Purpose |
 | --- | --- | --- | --- |
@@ -468,8 +468,8 @@ Additional environment controls observed for testing and diagnostics: configurat
 
 | Artifact | Location or pattern | Evidence |
 | --- | --- | --- |
-| Configuration | `~/.config/doccondenser/config.json`, mode 0600 in directory 0700 | E-021 |
-| Diagnostic log | `~/.local/state/doccondenser/app.log` (rotating, 2 MB × 3 backups) | E-032 |
+| Configuration | `~/.config/condensekit/config.json`, mode 0600 in directory 0700 | E-021 |
+| Diagnostic log | `~/.local/state/condensekit/app.log` (rotating, 2 MB × 3 backups) | E-032 |
 | Ratio summary | `<folder>/<stem>.5x.md`, `.10x.md`, `.20x.md` | E-003 |
 | Word-target summary | `<folder>/<stem>.<N>w.md`, N from 20 to 10,000 | E-003 |
 | Paste summary | `<folder>/YYYY-MM-DD-NNN.md`, next = highest same-day sequence + 1 | E-003 |
@@ -795,48 +795,97 @@ A release candidate of any stage shall satisfy:
 
 | ID | Claim | Class | Evidence | Confidence |
 | --- | --- | --- | --- | --- |
-| E-001 | Top-level-only scan, case-insensitive name sort, whitelist of 14 document extensions; structured data ignored | Observed | `src/doccondenser/files/scanner.py`, `tests/unit/test_scanner.py` | High |
-| E-002 | Self-exclusion covers ratio, word-target, analysis, research, and dated paste outputs in batch and analysis-only scans | Observed | `src/doccondenser/files/scanner.py`, `tests/unit/test_scanner.py` | High |
-| E-003 | Output naming and allocation: `<stem>.<tag>.md` for file/URL/YouTube; daily `.md` for paste, next number = highest existing + 1, no skip | Observed | `src/doccondenser/sources/policies.py`, `src/doccondenser/files/writer.py`, `tests/unit/test_writer.py` | High |
-| E-004 | Skip-if-exists for summaries and analysis; paste never skipped; research copy written per completed run | Observed | `src/doccondenser/workers/source_runner.py`, `src/doccondenser/workers/research_worker.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |
+| E-001 | Top-level-only scan, case-insensitive name sort, whitelist of 14 document extensions; structured data ignored | Observed | `src/condensekit/files/scanner.py`, `tests/unit/test_scanner.py` | High |
+| E-002 | Self-exclusion covers ratio, word-target, analysis, research, and dated paste outputs in batch and analysis-only scans | Observed | `src/condensekit/files/scanner.py`, `tests/unit/test_scanner.py` | High |
+| E-003 | Output naming and allocation: `<stem>.<tag>.md` for file/URL/YouTube; daily `.md` for paste, next number = highest existing + 1, no skip | Observed | `src/condensekit/sources/policies.py`, `src/condensekit/files/writer.py`, `tests/unit/test_writer.py` | High |
+| E-004 | Skip-if-exists for summaries and analysis; paste never skipped; research copy written per completed run | Observed | `src/condensekit/workers/source_runner.py`, `src/condensekit/workers/research_worker.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |
 | E-005 | No application path mutates or moves source documents; writes create new files only | Observed | source modules for scanner, extractor, adapters, writer | High |
-| E-006 | Length targets: ratios 5/10/20 plus absolute 20–10,000 words; 10-word floor; tags `Nx` and `Nw` | Observed | `src/doccondenser/domain/models.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |
-| E-007 | Visible-word counting: CommonMark + tables to HTML, script/style removed, text extracted, Unicode word pattern; `.md` and `.html` counted on rendered/stripped text | Observed | `src/doccondenser/text/word_counter.py`, `src/doccondenser/files/extractor.py`, `tests/unit/test_word_counter.py` | High |
-| E-008 | Tolerance default 15% (5–50), retries default 2 (0–5), corrective prompt carries current best draft, closest candidate retained, off-target retained with warning | Observed | `src/doccondenser/engine/summarizer.py`, `tests/unit/test_summarizer.py`, `src/doccondenser/config/store.py` | High |
-| E-009 | Map-reduce: 3.5 chars/token, 60% safe input, 85% chunk budget, paragraph→sentence→hard split, sub-ratio half effective ratio min 2, chunk target min 40 words, recursion cap 5 | Observed | `src/doccondenser/text/chunking.py`, `src/doccondenser/engine/summarizer.py` | High |
-| E-010 | Pure-Python in-memory extraction; PDF text layer; encrypted PDFs rejected; EPUB spine order and DRM detection allowing font obfuscation only; DOCX/ODT/RTF/FB2 handlers | Observed | `src/doccondenser/files/extractor.py`, `tests/unit/test_extractor.py`, `docs/Design Document.md` | High |
-| E-011 | Pasted text is in-memory; file-consuming actions save a daily-numbered `.txt` copy with its own sequence | Observed | `src/doccondenser/sources/adapters.py`, `src/doccondenser/files/writer.py`, `src/doccondenser/workers/research_worker.py` | High |
-| E-012 | Paste transforms: translate DE↔EN (mixed→English) and same-language proofread; chunked when oversized; in-place; nothing written to disk; marker line stripped | Observed | `src/doccondenser/engine/transformer.py`, `src/doccondenser/ui/main_window.py`, `tests/unit/test_transformer.py` | High |
-| E-013 | Web fetch: browser UA and accept headers, 30 s timeout, redirects, HTML/text/PDF; direct path max 3 attempts with 10 s then 30 s waits; Exa first with one 10 s retry then fallback; Exa text cap 200,000 chars | Observed | `src/doccondenser/web/fetcher.py`, `tests/unit/test_web_fetcher.py` | High |
+| E-006 | Length targets: ratios 5/10/20 plus absolute 20–10,000 words; 10-word floor; tags `Nx` and `Nw` | Observed | `src/condensekit/domain/models.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |
+| E-007 | Visible-word counting: CommonMark + tables to HTML, script/style removed, text extracted, Unicode word pattern; `.md` and `.html` counted on rendered/stripped text | Observed | `src/condensekit/text/word_counter.py`, `src/condensekit/files/extractor.py`, `tests/unit/test_word_counter.py` | High |
+| E-008 | Tolerance default 15% (5–50), retries default 2 (0–5), corrective prompt carries current best draft, closest candidate retained, off-target retained with warning | Observed | `src/condensekit/engine/summarizer.py`, `tests/unit/test_summarizer.py`, `src/condensekit/config/store.py` | High |
+| E-009 | Map-reduce: 3.5 chars/token, 60% safe input, 85% chunk budget, paragraph→sentence→hard split, sub-ratio half effective ratio min 2, chunk target min 40 words, recursion cap 5 | Observed | `src/condensekit/text/chunking.py`, `src/condensekit/engine/summarizer.py` | High |
+| E-010 | Pure-Python in-memory extraction; PDF text layer; encrypted PDFs rejected; EPUB spine order and DRM detection allowing font obfuscation only; DOCX/ODT/RTF/FB2 handlers | Observed | `src/condensekit/files/extractor.py`, `tests/unit/test_extractor.py`, `docs/Design Document.md` | High |
+| E-011 | Pasted text is in-memory; file-consuming actions save a daily-numbered `.txt` copy with its own sequence | Observed | `src/condensekit/sources/adapters.py`, `src/condensekit/files/writer.py`, `src/condensekit/workers/research_worker.py` | High |
+| E-012 | Paste transforms: translate DE↔EN (mixed→English) and same-language proofread; chunked when oversized; in-place; nothing written to disk; marker line stripped | Observed | `src/condensekit/engine/transformer.py`, `src/condensekit/ui/main_window.py`, `tests/unit/test_transformer.py` | High |
+| E-013 | Web fetch: browser UA and accept headers, 30 s timeout, redirects, HTML/text/PDF; direct path max 3 attempts with 10 s then 30 s waits; Exa first with one 10 s re# DocCondenser — Clean-Room Product Requirements Document
+
+| Field | Value |
+| --- | --- |
+| Document ID | DC-PRD-001 |
+| Version | 1.0.0 |
+| Date | 2026-12-29 |
+| Status | Draft for review |
+| Analysis method | Software architecture analysis (codebase reverse engineering) |
+| Source revision | `a92a2a2` on branch `fix/reasoning-effort-and-timeout`, package version 1.2.0, 433 tests passing |
+| Classification | Clean-room architecture and requirements specification |
+
+## Revision History
+
+| Version | Date | Author | Summary of Changes |
+| --- | --- | --- | --- |
+| 1.0.0 | 2026-12-29 | Hermes (architecture analysis) | Initial clean-room PRD derived from the repository at the stated revision. |
+
+**Clean-room notice.** This document specifies behavior, architecture, and integration contracts in natural language. It contains no source code samples, no private implementation identifiers, and no line-level derivative detail from the reference codebase. Where the analysis cites repository files, they appear only in the evidence ledger as pointers to the evidence, not as implementation instructions. All diagrams are Mermaid; no ASCII art is used.
+
+**How to read this document.** Requirements use the word "shall" for mandatory behavior and "may" for optional behavior. Evidence labels are defined in §1.4. Every functional and non-functional requirement carries an evidence reference such as *(E-012)*; the ledger in §11 states whether each claim is observed, reported, inferred, or unknown. Section 13 states the boundary to neighboring engineering skills: this document stops at requirements and design.
+
+**Related project documents.** [System Design Document](Design%20Document.md) · [Technical Specification](Technical%20Specification.md) · [v1.2 source layer and actions design](superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md) · [YouTube transcript source design](superpowers/specs/2026-12-05-youtube-transcript-source-design.md)
+
+---
+
+## 1. Scope, Method, and Confidence
+
+### 1.1 Purpose
+
+This PRD is the clean-room baseline for an independent implementation, rewrite, or major evolution of DocCondenser. It describes what the product does, how its layers fit together, what its external contracts are, and what constraints protect the user's documents and secrets. It is written so a new codebase can be built from it without copying the reference implementation.
+
+### 1.2 System under analysis
+
+| Attribute | Value | Evidence |
+| --- | --- | --- |
+| Product | DocCondenser | E-001 |
+| Category | Single-user desktop document condensation workbench | E-001, E-005 |
+| Primary platform | Ubuntu Linux, x86_64 desktop | E-034 |
+| Stack | Python 3.12–3.13, PySide6 (Qt 6) | E-001, E-034 |
+| External services | OpenAI-compatible chat-completions endpoint (OpenRouter or OpenCode Go presets); optional Exa contents service; target websites; YouTube endpoints; local Hermes CLI for delegated actions | E-013, E-015, E-016, E-020, E-022 |
+| Persistent state | Local JSON configuration, local log file, user-folder Markdown and text outputs, `~/RESEARCH/` trees, one shared politeness stamp file | E-003, E-011, E-017, E-020, E-032 |
+| Database | None | E-005, E-020 |
+| Packaging | One-file self-contained executable plus an optional desktop launcher template | E-033 |
+| Package version at analysis | 1.2.0 | E-025 |
+
+### 1.3 Surfaces included and excluded
+
+**Included.** Every application module (presentation, orchestration, source layer, acquisition, processing engines, model transport, Hermes integration, configuration, observability, packaging), the test suite, the project's design documents, specification documents, release notes, and repository history relevant to withdrawn work.
+try then fallback; Exa text cap 200,000 chars | Observed | `src/condensekit/web/fetcher.py`, `tests/unit/test_web_fetcher.py` | High |
 | E-014 | Exa pricing quoted as $1 per 1,000 pages and roughly 10,000 free pages per month (2026-12-12) | Reported | `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` §2.4 | Medium |
-| E-015 | YouTube: URL/id parsing; oEmbed title first; existing `<title>.txt` reused and caption request skipped; shared ≥2 s stamp at `~/.cache/yttget/last-request`; 1 s title gap; max 2 requests; 10/30 s backoff; caption cleanup; manual-track preference; friendly error mapping | Observed | `src/doccondenser/youtube/fetcher.py`, `docs/releases/v1.1.0-rc1/RELEASE-NOTES.md`, `tests/unit/test_youtube_fetcher.py` | High |
-| E-016 | Hermes child invocation: resolve CLI, one-shot with quiet/yolo/200-turn flags, full toolsets, one child at a time, streamed output, nonzero exit or missing report fails, bounded 30-line tail, process-group kill (SIGTERM, 5 s grace, SIGKILL) | Observed | `src/doccondenser/hermes/runner.py`, `tests/unit/test_hermes_runner.py` | High |
-| E-017 | Hermes prompts: skill name, source path + kind note, slug, delivery path, no-questions/infer-and-label-assumptions; analysis prompt grants full collection authority and primary-evidence framing; report path `~/RESEARCH/<slug>/08_report/report.md`; slug ≤6 words, ≤64 chars, fallback `source`; numbered-heading summary extraction ≤900 chars | Observed | `src/doccondenser/hermes/prompts.py`, `src/doccondenser/hermes/collect.py`, `tests/unit/test_hermes_prompts.py`, `tests/unit/test_hermes_collect.py`, `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md` | High |
-| E-018 | Analysis: once per source; `<stem>.analysis.md`; skip if exists; analysis-only folder run needs no app API key; failed analysis does not block source targets; paste/URL/YouTube handlers check API key in the UI | Observed | `src/doccondenser/workers/source_runner.py`, `src/doccondenser/ui/main_window.py`, `tests/unit/test_runner.py` | High |
-| E-019 | Deep research: four source kinds; topic suggestions 3–5 via one call on ≤20,000 chars; instructions required; slug from instructions; copy `<slug>.research.md`; both paths logged; no app API key required for the research run itself | Observed | `src/doccondenser/engine/suggest.py`, `src/doccondenser/ui/research_panel.py`, `src/doccondenser/workers/research_worker.py`, `src/doccondenser/ui/main_window.py` | High |
-| E-020 | Provider presets and per-provider profiles; namespace validation (OpenRouter slash, Go bare); stale Go URL repair; legacy single-model migration; schema 2 additive fields; range validation; invalid saves refused | Observed | `src/doccondenser/config/store.py`, `tests/unit/test_config_store.py` | High |
-| E-021 | Config storage: `~/.config/doccondenser/config.json`, env override, atomic rewrite, 0600 file and 0700 directory from creation, corrupt-config reset dialog | Observed | `src/doccondenser/config/store.py`, `src/doccondenser/app.py`, `tests/unit/test_config_store.py` | High |
-| E-022 | Model request: `POST /chat/completions`; bearer, JSON headers, `doccondenser/1.0` User-Agent; Go `x-opencode-session`; temperature 0.2; `reasoning_effort: low`; HTTPS-only except localhost HTTP; response from first choice message | Observed | `src/doccondenser/llm/client.py`, `tests/unit/test_llm_client.py`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | High |
-| E-023 | Transport retries: 401/403 fatal; 429/5xx up to 3 retries with 1/2/4 s waits; network up to 2 retries; empty content retried once; malformed payload fatal; timeout default 300 s (10–600) | Observed | `src/doccondenser/llm/client.py`, `src/doccondenser/config/store.py`, `tests/unit/test_llm_client.py`, `tests/unit/test_config_store.py` | High |
+| E-015 | YouTube: URL/id parsing; oEmbed title first; existing `<title>.txt` reused and caption request skipped; shared ≥2 s stamp at `~/.cache/yttget/last-request`; 1 s title gap; max 2 requests; 10/30 s backoff; caption cleanup; manual-track preference; friendly error mapping | Observed | `src/condensekit/youtube/fetcher.py`, `docs/releases/v1.1.0-rc1/RELEASE-NOTES.md`, `tests/unit/test_youtube_fetcher.py` | High |
+| E-016 | Hermes child invocation: resolve CLI, one-shot with quiet/yolo/200-turn flags, full toolsets, one child at a time, streamed output, nonzero exit or missing report fails, bounded 30-line tail, process-group kill (SIGTERM, 5 s grace, SIGKILL) | Observed | `src/condensekit/hermes/runner.py`, `tests/unit/test_hermes_runner.py` | High |
+| E-017 | Hermes prompts: skill name, source path + kind note, slug, delivery path, no-questions/infer-and-label-assumptions; analysis prompt grants full collection authority and primary-evidence framing; report path `~/RESEARCH/<slug>/08_report/report.md`; slug ≤6 words, ≤64 chars, fallback `source`; numbered-heading summary extraction ≤900 chars | Observed | `src/condensekit/hermes/prompts.py`, `src/condensekit/hermes/collect.py`, `tests/unit/test_hermes_prompts.py`, `tests/unit/test_hermes_collect.py`, `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md` | High |
+| E-018 | Analysis: once per source; `<stem>.analysis.md`; skip if exists; analysis-only folder run needs no app API key; failed analysis does not block source targets; paste/URL/YouTube handlers check API key in the UI | Observed | `src/condensekit/workers/source_runner.py`, `src/condensekit/ui/main_window.py`, `tests/unit/test_runner.py` | High |
+| E-019 | Deep research: four source kinds; topic suggestions 3–5 via one call on ≤20,000 chars; instructions required; slug from instructions; copy `<slug>.research.md`; both paths logged; no app API key required for the research run itself | Observed | `src/condensekit/engine/suggest.py`, `src/condensekit/ui/research_panel.py`, `src/condensekit/workers/research_worker.py`, `src/condensekit/ui/main_window.py` | High |
+| E-020 | Provider presets and per-provider profiles; namespace validation (OpenRouter slash, Go bare); stale Go URL repair; legacy single-model migration; schema 2 additive fields; range validation; invalid saves refused | Observed | `src/condensekit/config/store.py`, `tests/unit/test_config_store.py` | High |
+| E-021 | Config storage: `~/.config/condensekit/config.json`, env override, atomic rewrite, 0600 file and 0700 directory from creation, corrupt-config reset dialog | Observed | `src/condensekit/config/store.py`, `src/condensekit/app.py`, `tests/unit/test_config_store.py` | High |
+| E-022 | Model request: `POST /chat/completions`; bearer, JSON headers, `condensekit/1.0` User-Agent; Go `x-opencode-session`; temperature 0.2; `reasoning_effort: low`; HTTPS-only except localhost HTTP; response from first choice message | Observed | `src/condensekit/llm/client.py`, `tests/unit/test_llm_client.py`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | High |
+| E-023 | Transport retries: 401/403 fatal; 429/5xx up to 3 retries with 1/2/4 s waits; network up to 2 retries; empty content retried once; malformed payload fatal; timeout default 300 s (10–600) | Observed | `src/condensekit/llm/client.py`, `src/condensekit/config/store.py`, `tests/unit/test_llm_client.py`, `tests/unit/test_config_store.py` | High |
 | E-024 | Live measurements: OpenRouter default effort returned null content at 300 s; low effort returned full summary in ~20–24 s; OpenCode Go degraded runs took 105–161 s per call, one exceeding 120 s | Reported | `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | Medium-high |
 | E-025 | 433 tests pass and installed package metadata reports version 1.2.0 at revision `a92a2a2` | Observed | test suite run and metadata query during this analysis | High |
 | E-026 | Release notes report lint/type clean, 88.7 MB one-file ELF, frozen metadata check, offscreen smoke with fresh config, installed-path check for v1.2 release candidates | Reported | `docs/releases/v1.2.0-rc1/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | Medium-high |
-| E-027 | Sequential execution: single active worker, scan inside worker thread, signals to UI, controls disabled while running, scan/computation off the Qt main thread | Observed | `src/doccondenser/workers/runner.py`, `src/doccondenser/workers/source_runner.py`, `src/doccondenser/ui/main_window.py`, `tests/unit/test_runner.py`, `docs/Design Document.md` | High |
-| E-028 | Cancellation: cooperative checks between steps, inside chunk loops, and in waits (≤0.25 s slices); in-flight HTTP bounded by timeout; completed outputs remain; cancelled outcome and summary flag; Hermes process-group kill | Observed | `src/doccondenser/workers/source_runner.py`, `src/doccondenser/llm/client.py`, `src/doccondenser/youtube/fetcher.py`, `src/doccondenser/web/fetcher.py`, `src/doccondenser/hermes/runner.py`, tests | High |
-| E-029 | Output writer: temp file 0600 + fsync + replace with cleanup; direct-write fallback on OSError; typed write error; paths confined to chosen folder | Observed | `src/doccondenser/files/writer.py`, `tests/unit/test_writer.py` | High |
-| E-030 | UI composition; settings fields and validation warning; missing-key banner; settings save preserves unedited fields; immediate persistence of ratios, word target, last folder, last URLs | Observed | `src/doccondenser/ui/main_window.py`, `src/doccondenser/ui/settings_dialog.py`, `src/doccondenser/ui/research_panel.py`, `tests/unit/test_ui.py` | High |
-| E-031 | Preconditions and guards: target-or-analysis requirement; API key checks; non-empty paste; valid web URL; valid YouTube id; instructions; Hermes CLI resolution; auth error halts batch | Observed | `src/doccondenser/ui/main_window.py`, `src/doccondenser/workers/source_runner.py`, `src/doccondenser/workers/runner.py`, tests | High |
-| E-032 | Logging: rotating file 2 MB × 3 at `~/.local/state/doccondenser/app.log` (env override), stderr handler, INFO/DEBUG env switch, redaction of all configured keys and bearer tokens through a mutable secret registry, key fields masked in UI with reveal toggle | Observed | `src/doccondenser/observability/logging_setup.py`, `src/doccondenser/app.py`, `src/doccondenser/ui/settings_dialog.py`, `tests/unit/test_logging_setup.py`, `tests/unit/test_secret_registry.py` | High |
+| E-027 | Sequential execution: single active worker, scan inside worker thread, signals to UI, controls disabled while running, scan/computation off the Qt main thread | Observed | `src/condensekit/workers/runner.py`, `src/condensekit/workers/source_runner.py`, `src/condensekit/ui/main_window.py`, `tests/unit/test_runner.py`, `docs/Design Document.md` | High |
+| E-028 | Cancellation: cooperative checks between steps, inside chunk loops, and in waits (≤0.25 s slices); in-flight HTTP bounded by timeout; completed outputs remain; cancelled outcome and summary flag; Hermes process-group kill | Observed | `src/condensekit/workers/source_runner.py`, `src/condensekit/llm/client.py`, `src/condensekit/youtube/fetcher.py`, `src/condensekit/web/fetcher.py`, `src/condensekit/hermes/runner.py`, tests | High |
+| E-029 | Output writer: temp file 0600 + fsync + replace with cleanup; direct-write fallback on OSError; typed write error; paths confined to chosen folder | Observed | `src/condensekit/files/writer.py`, `tests/unit/test_writer.py` | High |
+| E-030 | UI composition; settings fields and validation warning; missing-key banner; settings save preserves unedited fields; immediate persistence of ratios, word target, last folder, last URLs | Observed | `src/condensekit/ui/main_window.py`, `src/condensekit/ui/settings_dialog.py`, `src/condensekit/ui/research_panel.py`, `tests/unit/test_ui.py` | High |
+| E-031 | Preconditions and guards: target-or-analysis requirement; API key checks; non-empty paste; valid web URL; valid YouTube id; instructions; Hermes CLI resolution; auth error halts batch | Observed | `src/condensekit/ui/main_window.py`, `src/condensekit/workers/source_runner.py`, `src/condensekit/workers/runner.py`, tests | High |
+| E-032 | Logging: rotating file 2 MB × 3 at `~/.local/state/condensekit/app.log` (env override), stderr handler, INFO/DEBUG env switch, redaction of all configured keys and bearer tokens through a mutable secret registry, key fields masked in UI with reveal toggle | Observed | `src/condensekit/observability/logging_setup.py`, `src/condensekit/app.py`, `src/condensekit/ui/settings_dialog.py`, `tests/unit/test_logging_setup.py`, `tests/unit/test_secret_registry.py` | High |
 | E-033 | Packaging: PyInstaller one-file x86_64 ELF, metadata bundled so version reports, desktop launcher template, package version 1.2.0; only runtime exception is Hermes CLI for analysis/research | Observed and reported | `pyproject.toml`, `pyinstaller/`, `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | High |
 | E-034 | Design document claims Ubuntu 24.04/26.04 X11 and Wayland testing | Reported | `docs/Design Document.md` §8 | Low-medium |
 | E-035 | v1.3 intermediate source-file layer withdrawn; revert carried in main; `.source.md` files are ordinary sources again | Reported | `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md`, git history | High |
 | E-036 | Brave Search intentionally not wired; searching happens inside Hermes | Observed and reported | `README.md`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |
 | E-037 | Project workflow gates: spec/plan before code, test-first, full suite plus lint/type clean, written release notes, live Hermes integration spike, build verification | Reported | `docs/releases/`, `docs/superpowers/plans/`, `docs/superpowers/specs/` | Medium-high |
-| E-038 | Documentation discrepancy: design document describes the next paste sequence as the lowest unused number; the implementation allocates highest existing same-day sequence + 1 | Observed | `docs/Design Document.md` §5.3 vs `src/doccondenser/files/writer.py`, `tests/unit/test_writer.py` | High |
-| E-039 | No cross-process lock around configuration; multi-instance behavior unverified | Observed and unknown | `src/doccondenser/config/store.py` (in-process lock only) | Medium |
+| E-038 | Documentation discrepancy: design document describes the next paste sequence as the lowest unused number; the implementation allocates highest existing same-day sequence + 1 | Observed | `docs/Design Document.md` §5.3 vs `src/condensekit/files/writer.py`, `tests/unit/test_writer.py` | High |
+| E-039 | No cross-process lock around configuration; multi-instance behavior unverified | Observed and unknown | `src/condensekit/config/store.py` (in-process lock only) | Medium |
 | E-040 | Battery/power impact, accessibility conformance, and localization are not assessed or specified | Unknown | no evidence in repository | — |
-| E-041 | Provider catalogs and default model identifiers can drift after the 2026-12-01 live verification | Unknown | `docs/Design Document.md` §5.1, `src/doccondenser/config/store.py` comments | Low-medium |
-| E-042 | Hermes children have no timeout; the 200-turn cap and Cancel are the controls; child runs bill through the user's own Hermes provider configuration | Observed and reported | `src/doccondenser/hermes/runner.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` §6 | High |
+| E-041 | Provider catalogs and default model identifiers can drift after the 2026-12-01 live verification | Unknown | `docs/Design Document.md` §5.1, `src/condensekit/config/store.py` comments | Low-medium |
+| E-042 | Hermes children have no timeout; the 200-turn cap and Cancel are the controls; child runs bill through the user's own Hermes provider configuration | Observed and reported | `src/condensekit/hermes/runner.py`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` §6 | High |
 | E-043 | Analysis prompt was re-tasked after a live run performed no web search; tests pin primary-evidence-plus-collection-authority wording | Reported | `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `tests/unit/test_hermes_prompts.py` | Medium-high |
 | E-044 | Installed Hermes skills are not bundled; analysis and research output quality follows the user's installed skill set | Reported | `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` §2.3, `docs/releases/v1.2.0-rc1/RELEASE-NOTES.md` | Medium-high |
 | E-045 | Design document version lags implementation (draft 1.1.0 era while package is 1.2.0); v1.2 specification and release notes carry later behavior | Observed | `docs/Design Document.md` header, `pyproject.toml`, `docs/superpowers/specs/2026-12-12-v1.2-source-layer-and-actions-design.md` | High |

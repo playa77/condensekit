@@ -3,7 +3,7 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [1.0.0] — 2026-12-29
+## [1.0.0-rc.1] — 2026-12-29
 
 ### Added
 

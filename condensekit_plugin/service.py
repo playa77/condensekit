@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .batch_store import BatchStore
 from .config import DEFAULTS, ConfigStore, validate_config
 from .errors import BusyError, CondenseError, ConfigError, ValidationError
@@ -265,7 +266,7 @@ class Service:
             (self.batch_store.last_run() or {}).get("id", "")
         )
         return {
-            "version": "1.0.0",
+            "version": __version__,
             "settings": self.public_config(),
             "config_error": self.config_error,
             "batch": self.batch_store.snapshot(),

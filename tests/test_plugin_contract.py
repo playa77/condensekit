@@ -9,7 +9,7 @@ def test_unified_package_layout_and_manifest():
     manifest = json.loads((ROOT / "dashboard" / "manifest.json").read_text())
     assert manifest == {"name": "condensekit", "api": "plugin_api.py"}
     plugin = (ROOT / "plugin.yaml").read_text()
-    assert "name: condensekit" in plugin and "version: 1.0.0-rc.1" in plugin
+    assert "name: condensekit" in plugin and "version: 1.0.0-rc.2" in plugin
     assert (ROOT / "desktop" / "plugin.js").is_file()
     assert (ROOT / "dashboard" / "plugin_api.py").is_file()
     # No compiled caches or runtime data may be required in the install tree.

@@ -3,6 +3,18 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [1.0.0-rc.2] — 2026-12-29
+
+### Added
+
+- One-command Ubuntu/Debian installer (`install.sh`) that downloads the release executable and checksum manifest, verifies SHA-256, installs into the Hermes home, and invokes `hermes plugins enable` when available.
+- Release script copies `install.sh` into the release asset set.
+- Installer-script tests with a local HTTP mirror and failure-path checksum test.
+
+### Fixed
+
+- Release documentation now includes the copy/paste installation command and bump guidance.
+
 ## [1.0.0-rc.1] — 2026-12-29
 
 ### Added

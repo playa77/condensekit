@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes are recorded here. Versions follow Semantic Versioning for
+the plugin's public package and HTTP contracts.
+
+## [1.0.0] — 2026-12-29
+
+### Added
+
+- Initial Hermes Desktop 2.6+ plugin implementation of the CondenseKit PRD.
+- Persistent mixed batch queue with folder recipes, source expansion,
+  deduplication, skip semantics, cancellation, retry of failed items,
+  cross-process runner lease and restart reconciliation.
+- Document extraction for text, Markdown, HTML, PDF, DOCX, ODT, RTF, EPUB and
+  FB2, plus polite web/Exa and YouTube transcript acquisition.
+- OpenAI-compatible model transport, visible-word verification, corrective
+  retries, map-reduce condensation, translation, proofreading and topic
+  suggestions.
+- Headless Hermes CLI delegation for intelligence analysis and deep research
+  with report verification and process-group cancellation.
+- Disk-backed working documents with immutable revisions, conflict detection,
+  undo-by-restore and an independent quick translation/proofreading lane.
+- Native Hermes workspace tab, plugin settings page, command-palette launcher
+  and responsive batch/editor/activity UI.
+- README, architecture decision records, Python and frontend tests, bundle
+  import checks and CI.

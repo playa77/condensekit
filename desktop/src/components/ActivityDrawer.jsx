@@ -5,6 +5,7 @@ import {
   errorMessage,
   groupRunItemsByTask,
   isRevealablePath,
+  nextTabId,
   operationLabel,
   outputLabel,
   quickStatusLabel,
@@ -13,6 +14,8 @@ import {
   stepLabel,
   taskStatusFromRun
 } from '../helpers.js'
+
+const ACTIVITY_TABS = ['current', 'history', 'log']
 
 function RunItem({ item, onRevealPath }) {
   return (
@@ -164,6 +167,18 @@ export function ActivityDrawer({
   const canRetry = Boolean(currentRun && currentProgress.failed > 0 && !runRunning)
   const quickActive = (quickJobs || []).filter(job => ['queued', 'running'].includes(job.status))
 
+  function handleTabKey(event, current) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const next = nextTabId(current, ACTIVITY_TABS, event.key)
+    setTab(next)
+    const el = document.getElementById(`ck-activity-tab-${next}`)
+    if (el) el.focus()
+  }
+
+  const current = currentProgress.current
+  const currentStep = current && current.step ? ` · @${stepLabel(current.step)}` : ''
+
   async function openHistoryRun(runId) {
     setHistoryId(runId)
     setHistoryLoading(true)
@@ -207,12 +222,16 @@ export function ActivityDrawer({
           ].map(([id, label]) => (
             <button
               key={id}
+              id={`ck-activity-tab-${id}`}
               type="button"
               role="tab"
               aria-selected={tab === id ? 'true' : 'false'}
+              aria-controls={`ck-activity-panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
               className="ck-tab"
               data-active={tab === id ? 'true' : 'false'}
               onClick={() => setTab(id)}
+              onKeyDown={event => handleTabKey(event, id)}
             >
               {label}
             </button>
@@ -220,7 +239,12 @@ export function ActivityDrawer({
         </div>
 
         {tab === 'current' ? (
-          <div className="ck-drawer-body" role="tabpanel" aria-label="Current run">
+          <div
+            id="ck-activity-panel-current"
+            className="ck-drawer-body"
+            role="tabpanel"
+            aria-labelledby="ck-activity-tab-current"
+          >
             {quickActive.length ? (
               <div className="ck-subcard">
                 <span className="ck-subhead">Quick editor work</span>
@@ -268,8 +292,8 @@ export function ActivityDrawer({
                   </div>
                   <div className="ck-status-line" aria-live="polite">
                     {currentProgress.summary}
-                    {currentProgress.current
-                      ? ` · Running ${operationLabel(currentProgress.current.operation)} ${currentProgress.current.source_display || ''}`
+                    {current
+                      ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}`
                       : ''}
                   </div>
                   <progress
@@ -301,7 +325,12 @@ export function ActivityDrawer({
         ) : null}
 
         {tab === 'history' ? (
-          <div className="ck-drawer-body" role="tabpanel" aria-label="Run history">
+          <div
+            id="ck-activity-panel-history"
+            className="ck-drawer-body"
+            role="tabpanel"
+            aria-labelledby="ck-activity-tab-history"
+          >
             {!recentRuns?.length ? (
               <div className="ck-empty">No run history yet.</div>
             ) : (
@@ -356,7 +385,12 @@ export function ActivityDrawer({
         ) : null}
 
         {tab === 'log' ? (
-          <div className="ck-drawer-body" role="tabpanel" aria-label="Activity log">
+          <div
+            id="ck-activity-panel-log"
+            className="ck-drawer-body"
+            role="tabpanel"
+            aria-labelledby="ck-activity-tab-log"
+          >
             <div className="ck-row ck-row-between ck-row-wrap">
               <span className="ck-chip">{logs.length} / 500 lines</span>
               <button type="button" className="ck-btn" data-size="small" onClick={onClearLogs} disabled={!logs.length}>

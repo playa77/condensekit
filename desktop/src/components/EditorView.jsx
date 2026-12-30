@@ -539,8 +539,16 @@ export function EditorView({
 
   async function chooseDestination() {
     setEditorError('')
-    const folder = await onPickFolder()
-    if (folder) setDestination(folder.path)
+    try {
+      const folder = await onPickFolder()
+      if (!folder) {
+        setEditorError('Could not choose folder.')
+        return
+      }
+      setDestination(folder.path)
+    } catch (err) {
+      setEditorError(errorMessage(err) || 'Could not choose folder.')
+    }
   }
 
   async function addToTasks() {

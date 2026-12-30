@@ -10,6 +10,7 @@ import {
   draftFromEntry,
   errorMessage,
   operationLabel,
+  resolvedDestinationLabel,
   sourceKey,
   sourceLabel
 } from '../helpers.js'
@@ -64,7 +65,7 @@ export function TaskInspector({
     return (
       <aside className="ck-section ck-inspector" aria-labelledby="ck-inspector-title">
         <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
-        <div className="ck-empty">Select a task to edit its settings, or choose Add to create one.</div>
+        <div className="ck-empty">Select a task to edit its settings, or use an Add button to create one.</div>
       </aside>
     )
   }
@@ -89,7 +90,10 @@ export function TaskInspector({
       setBulkBusy(true)
       try {
         const folder = await onPickFolder()
-        if (!folder) return
+        if (!folder) {
+          setBulkError('Could not choose folder.')
+          return
+        }
         await onBulkDestination(folder.path)
       } catch (err) {
         setBulkError(errorMessage(err))
@@ -169,6 +173,9 @@ export function TaskInspector({
   const hasWorkdoc = draft.sources.some(source => source.kind === 'workdoc')
   const allowedOps = allowedOperationsFor(hasWorkdoc)
   const localOnly = draft.sources.length > 0 && draft.sources.every(source => source.kind === 'file' || source.kind === 'folder')
+  const destinationEntry = { ...entry, ...draft }
+  const destinationText = destinationLabel(destinationEntry)
+  const resolvedDestination = resolvedDestinationLabel(destinationEntry)
 
   function update(patch) {
     setDraft(prev => ({ ...prev, ...patch }))
@@ -191,8 +198,16 @@ export function TaskInspector({
 
   async function chooseDestination() {
     setError('')
-    const folder = await onPickFolder()
-    if (folder) update({ destination: folder.path })
+    try {
+      const folder = await onPickFolder()
+      if (!folder) {
+        setError('Could not choose folder.')
+        return
+      }
+      update({ destination: folder.path })
+    } catch (err) {
+      setError(errorMessage(err) || 'Could not choose folder.')
+    }
   }
 
   async function apply() {
@@ -279,8 +294,11 @@ export function TaskInspector({
           ) : null}
         </div>
         <span className="ck-mono ck-muted" aria-live="polite">
-          {destinationLabel({ ...entry, ...draft })}
+          {destinationText}
         </span>
+        {resolvedDestination && resolvedDestination !== destinationText ? (
+          <span className="ck-mono ck-muted">{resolvedDestination}</span>
+        ) : null}
         <span className="ck-field-hint">
           Required for web/YouTube captures, research, and working text files. Local files without a folder write beside the source.
         </span>

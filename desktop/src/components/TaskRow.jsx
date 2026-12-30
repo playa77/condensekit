@@ -3,6 +3,7 @@ import {
   formatEntryTargets,
   isRevealablePath,
   operationLabel,
+  resolvedDestinationLabel,
   taskSourceDetail,
   taskSourceTitle
 } from '../helpers.js'
@@ -30,6 +31,8 @@ export function TaskRow({
   const detail = taskSourceDetail(entry.sources)
   const targetText = formatEntryTargets(entry)
   const destination = destinationLabel(entry)
+  const resolvedDestination = resolvedDestinationLabel(entry)
+  const destinationTitle = resolvedDestination || destination
   const firstOutput = (status.outputs || []).find(output => isRevealablePath(output))
   const canRetry = status.failedCount > 0 && runId && !runRunning
 
@@ -70,7 +73,7 @@ export function TaskRow({
         <span className="ck-task-title">{title}</span>
         <span className="ck-task-meta">
           <span>{operationLabel(entry.operation)} · {targetText}</span>
-          <span className="ck-mono" title={destination}>{destination}</span>
+          <span className="ck-mono" title={destinationTitle}>{destination}</span>
         </span>
         {detail && detail !== title ? <span className="ck-task-detail">{detail}</span> : null}
       </button>

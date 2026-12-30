@@ -221,9 +221,7 @@ export function SourcePickerDialog({
         tabIndex={-1}
       >
         <div className="ck-modal-head">
-          <h2 id="ck-source-dialog-title">
-            {mode === 'folder' ? 'Add folder' : 'Add files'}
-          </h2>
+          <h2 id="ck-source-dialog-title">Add from folder</h2>
           <button type="button" className="ck-btn" data-size="small" onClick={onClose}>Close</button>
         </div>
         {error ? <div className="ck-alert" role="alert" data-kind="error">{error}</div> : null}
@@ -425,10 +423,16 @@ export function WebSourceDialog({
 
   async function chooseDestination() {
     setError('')
-    const folder = await onPickFolder()
-    if (folder) {
+    try {
+      const folder = await onPickFolder()
+      if (!folder) {
+        setError('Could not choose folder.')
+        return
+      }
       setDestination(folder.path)
       if (onPersistSetting) onPersistSetting({ last_folder: folder.path })
+    } catch (err) {
+      setError(errorMessage(err) || 'Could not choose folder.')
     }
   }
 

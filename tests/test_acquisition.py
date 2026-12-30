@@ -135,6 +135,11 @@ def test_fetch_web_errors_and_polite_retries(monkeypatch: pytest.MonkeyPatch) ->
         "_cancelable_wait",
         lambda seconds, cancel=None: waits.append(float(seconds)),
     )
+    monkeypatch.setattr(
+        acquisition,
+        "_domain_request_slot",
+        lambda domain, **kwargs: __import__("contextlib").nullcontext(),
+    )
     calls = {"count": 0}
 
     def throttled_then_ok(request: httpx.Request) -> httpx.Response:
@@ -240,6 +245,11 @@ def test_fetch_web_exa_success_fallback_retry_and_cap(monkeypatch: pytest.Monkey
         acquisition,
         "_cancelable_wait",
         lambda seconds, cancel=None: waits.append(float(seconds)),
+    )
+    monkeypatch.setattr(
+        acquisition,
+        "_domain_request_slot",
+        lambda domain, **kwargs: __import__("contextlib").nullcontext(),
     )
 
     page = acquisition.fetch_web("https://example.com/article", exa_api_key="secret-exa-key")
@@ -644,3 +654,122 @@ def test_shared_politeness_stamp_honors_touch_mtime(
     acquisition._mark_youtube_request(2.0, None)
     assert len(waits) == 1
     assert abs(waits[0] - 1.5) < 0.01
+
+
+def test_youtube_requests_share_a_20_second_global_gap_even_on_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert acquisition.YOUTUBE_REQUEST_GAP == 20.0
+    gaps: list[float] = []
+    monkeypatch.setattr(
+        acquisition,
+        "_mark_youtube_request",
+        lambda gap, cancel=None: gaps.append(float(gap)),
+    )
+    monkeypatch.setattr(acquisition, "_cancelable_wait", lambda seconds, cancel=None: None)
+
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"title": "Video Title"}),
+    )
+    assert acquisition._fetch_oembed_title("dQw4w9WgXcQ") == "Video Title"
+    assert gaps == [20.0]
+
+    class FakeTrack:
+        language_code = "en"
+        is_generated = False
+
+        def fetch(self):
+            return {"snippets": [{"text": "Caption line", "start": 0, "duration": 2}]}
+
+    class FakeList:
+        def __iter__(self):
+            return iter([FakeTrack()])
+
+    class ThrottledThenOkApi:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def list(self, video_id: str):
+            self.calls += 1
+            if self.calls < 3:
+                raise type("IpBlocked", (Exception,), {})(video_id)
+            return FakeList()
+
+    api = ThrottledThenOkApi()
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: api)
+    gaps.clear()
+    text, _code, _generated = acquisition._fetch_english_transcript("dQw4w9WgXcQ")
+    assert text == "Caption line"
+    assert gaps == [20.0, 20.0, 20.0]
+
+
+def test_web_domain_pacing_is_shared_across_threads_and_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CONDENSEKIT_CACHE_DIR", str(tmp_path))
+    now = [1000.0]
+    waits: list[float] = []
+    monkeypatch.setattr(acquisition.time, "time", lambda: now[0])
+
+    def fake_wait(seconds: float, cancel=None) -> None:
+        waits.append(float(seconds))
+        now[0] += float(seconds)
+
+    monkeypatch.setattr(acquisition, "_cancelable_wait", fake_wait)
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/plain"}, text="ok"
+        ),
+    )
+    assert acquisition.fetch_web("https://www.Example.com/a").text == "ok"
+    assert waits == []
+    assert acquisition.fetch_web("https://example.com/b").text == "ok"
+    assert len(waits) == 1
+    assert abs(waits[0] - acquisition.WEB_DOMAIN_GAP) < 0.01
+    before = list(waits)
+    assert acquisition.fetch_web("https://other.example.net/c").text == "ok"
+    assert waits == before
+
+
+def test_web_domain_slot_serializes_same_domain_but_allows_other_domains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CONDENSEKIT_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(acquisition, "_wait_for_stamp_slot", lambda *args, **kwargs: None)
+    entered_a = threading.Event()
+    release_a = threading.Event()
+    entered_b = threading.Event()
+    entered_c = threading.Event()
+    release_c = threading.Event()
+
+    def holder(domain: str, entered: threading.Event, release: threading.Event) -> None:
+        with acquisition._domain_request_slot(domain):
+            entered.set()
+            release.wait(3)
+
+    thread_a = threading.Thread(
+        target=holder, args=("https://www.Example.com/a", entered_a, release_a)
+    )
+    thread_b = threading.Thread(
+        target=holder, args=("example.com", entered_b, release_a)
+    )
+    thread_c = threading.Thread(
+        target=holder, args=("other.example.net", entered_c, release_c)
+    )
+    try:
+        thread_a.start()
+        assert entered_a.wait(2)
+        thread_b.start()
+        thread_c.start()
+        assert entered_c.wait(2)
+        assert not entered_b.wait(0.2)
+        release_a.set()
+        assert entered_b.wait(2)
+    finally:
+        release_a.set()
+        release_c.set()
+        for thread in (thread_a, thread_b, thread_c):
+            thread.join(timeout=3)
+    assert not any(thread.is_alive() for thread in (thread_a, thread_b, thread_c))

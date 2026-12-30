@@ -1,6 +1,6 @@
 # ADR 0002: A persistent mixed batch plus a separate quick lane
 
-- Status: accepted; amended by [ADR 0005](0005-remove-editor-and-stateless-text-tools.md)
+- Status: accepted; amended by [ADR 0005](0005-remove-editor-and-stateless-text-tools.md) and [ADR 0007](0007-global-pacing-and-optional-parallel-batches.md)
 - Date: 2026-12-29
 - Requirement links: PRD P-06, FR-07–FR-30; approved expansion
 
@@ -37,6 +37,12 @@ scan exclusion list because CondenseKit emits them.
 - A cross-process lease prevents two gateway processes from running batches.
 - Existing outputs are skipped rather than overwritten. Research slugs and
   analysis run trees are allocated uniquely for batch work.
+
+## Amendment (ADR 0007)
+
+Batch execution remains sequential by default, but an opt-in `parallel_llm` run setting now
+permits up to 8 concurrent model and Hermes child items while YouTube and same-domain web
+retrieval remain globally paced. See ADR 0007 for the full decision and concurrency safeguards.
 
 ## Amendment (ADR 0005)
 

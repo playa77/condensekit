@@ -175,7 +175,7 @@ sha256sum -c SHA256SUMS
 3. **Text tools:** switch to the **Text tools** tab, paste or type text, and press **English<-->German** or **Properly**. The result replaces the text box content in place. Nothing is saved, no task is created and no file is written. Switching back to the Workbench keeps the box content while the tab is open; reloading or restarting clears it.
 4. **Task settings:** select a task to edit its sources, operation, options and output folder in the inspector and press **Apply changes**. Multi-selection offers bulk operation, output-folder and remove actions when valid for the selected tasks.
 5. **Queue while working:** tasks can be reordered, edited, added or removed while a run is active. A run uses a snapshot taken when it starts, so changes apply to the next run.
-6. **Run tasks:** press **Run N tasks**. Work proceeds sequentially. The compact activity strip and the **Activity** drawer show progress, per-item results and failures.
+6. **Run tasks:** press **Run N tasks**. Work proceeds sequentially by default. Check **Parallel LLM processing** to run up to 8 model, analysis and research items concurrently; YouTube requests and retrieval connections to the same domain stay globally paced. The compact activity strip and the **Activity** drawer show progress, per-item results and failures.
 
 The **Activity** drawer has **Current**, **History** and **Log** tabs. It shows per-item state, output paths, word counts, word targets, off-target warnings, failed-item recovery, and **Show in folder** actions. Suggestions appear with their item and never start research. **Retry failed** builds a new task list from failed items only. Completed artifacts remain on disk across cancellation, restart and retry.
 
@@ -229,7 +229,7 @@ The **Text tools** tab transforms pasted text in memory and replaces the box con
 - **Memory only:** the text box content and job state are in memory. Switching between **Workbench** and **Text tools** preserves the box content because both panels stay mounted, but reloading the desktop half or restarting the backend clears it.
 - **Chunking and cancellation:** oversized text uses the same context-bounded chunking and cooperative cancellation as task model work.
 - **Logging:** logs record only the job id, action, status and word counts; input and result text are never logged.
-- **Concurrency:** the quick lane permits one interactive text request alongside the sequential task worker, so up to two model requests may be in flight. Hermes children remain serialized. A running text job is reflected in the workbench status area.
+- **Concurrency:** the quick lane permits one interactive text request alongside the batch worker. With **Parallel LLM processing** unchecked, batch work is sequential; checked runs allow up to 8 concurrent model/analysis/research items alongside the one text request. YouTube requests and same-domain web retrieval stay globally paced in both modes. A running text job is reflected in the workbench status area.
 
 ### Analysis and research delegation
 
@@ -249,7 +249,8 @@ Nothing research-related starts before the user clicks **Run N tasks**. **Sugges
 
 ### Cancellation, restarts and concurrency
 
-- Cancellation is cooperative: checked before each item and target, inside chunk loops, before model retries, inside HTTP backoff waits in slices no longer than 0.25 seconds, and inside folder scanning.
+- Cancellation is cooperative: checked before each item and target, inside chunk loops, before model retries, inside HTTP backoff and politeness waits in slices no longer than 0.25 seconds, and inside folder scanning.
+- **Parallel LLM processing** is opt-in per run (the checkbox setting is persisted; the run body can override it) and caps at 8 concurrent items. Items sharing a source/output target serialize; YouTube title/caption requests and same-domain web retrieval are paced globally across threads and processes.
 - In-flight model requests are bounded by the configured timeout. HTTP work is not aborted mid-flight by an artificial thread kill.
 - Cancelling a Hermes step terminates its whole process group.
 - Output already written is never deleted by cancellation or retry.
@@ -278,6 +279,7 @@ On first load, if Hermes plugin settings have no CondenseKit configuration and a
 | Ratio tolerance | `15%` | 5–50% |
 | Maximum ratio retries | `2` | 0–5 |
 | Request timeout | `300` seconds | 10–600 seconds |
+| Parallel LLM processing | `false` | Boolean; opt-in up to 8 concurrent batch model/analysis/research items |
 | Exa API key | empty | Optional; stored in Hermes secrets; write-only, masked and redacted |
 | Hermes CLI command | `hermes` | Non-empty executable path or command with arguments |
 
@@ -295,7 +297,7 @@ Retry policy:
 - Empty model content: retried once.
 - Malformed payloads and other non-2xx statuses: no retry.
 
-Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain text and PDF, attempts at most three times with 10- and 30-second waits on throttling/5xx, and falls back from Exa on any Exa failure. YouTube title and caption requests use a shared cross-process politeness stamp with a two-second run gap, prefer a manual English track, and save timestamp-free cleaned paragraphs.
+Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain text and PDF, attempts at most three times with 10- and 30-second waits on throttling/5xx, and falls back from Exa on any Exa failure. Retrieval connections to the same normalized domain are globally serialized and paced across threads and processes with a shared per-domain stamp (one in-flight connection and a 2-second start gap); different domains can proceed concurrently. YouTube title and caption requests use a shared cross-process politeness stamp with a 20-second global gap, prefer a manual English track, and save timestamp-free cleaned paragraphs.
 
 ---
 
@@ -310,7 +312,8 @@ Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain
 | Task state and runs | `~/.local/share/condensekit/batches/` | Private; no API keys |
 | Legacy working-document data | `~/.local/share/condensekit/workdocs/` | Retained untouched from earlier releases; no longer read or written |
 | Runner lease | `~/.local/share/condensekit/runner.lock` | Cross-process run exclusion |
-| YouTube politeness stamp | `~/.cache/yttget/last-request` | Shared with compatible tools |
+| YouTube politeness stamp | `~/.cache/yttget/last-request` | Shared with compatible tools; 20-second global gap |
+| Web politeness stamps | `~/.cache/condensekit/web-politeness/` | Per-domain shared locks and timestamps |
 | Analysis/research audit trees | `~/RESEARCH/<slug>/` | Full child output; report at `08_report/report.md` |
 | Plugin installation | `$HERMES_HOME/plugins/condensekit` | Installed code, manifests and built desktop half |
 
@@ -396,7 +399,7 @@ condensekit_plugin/
   llm.py, engine.py         transport, retries, summaries and transforms
   hermes_delegate.py        headless child contract, report verification and approval errors
   text_tools.py             in-memory text-transform jobs for Text tools
-  batch_store.py, runner.py persistent task planning and sequential execution
+  batch_store.py, runner.py persistent task planning and sequential/parallel execution
   naming.py, output.py      output allocation and atomic publication
 desktop/src/                authored React/JSX UI source (Workbench + components)
 desktop/plugin.js           generated, committed Hermes ESM bundle
@@ -416,11 +419,12 @@ docs/releases/              release notes and verification records
 ### Architecture decisions
 
 - [ADR 0001](docs/adr/0001-hermes-plugin-host.md): Hermes is the presentation and packaging host; no PySide window or standalone workbench executable.
-- [ADR 0002](docs/adr/0002-mixed-batch-and-quick-lane.md): persistent mixed task list, sequential worker and one separate quick lane; amended by ADR 0005 so the quick lane is stateless Text tools only.
+- [ADR 0002](docs/adr/0002-mixed-batch-and-quick-lane.md): persistent mixed task list, sequential worker and one separate quick lane; amended by ADR 0005 so the quick lane is stateless Text tools only and by ADR 0007 for opt-in bounded parallel batch execution.
 - [ADR 0003](docs/adr/0003-disk-backed-working-documents.md): disk-backed working documents; superseded by ADR 0005.
 - [ADR 0004](docs/adr/0004-hermes-sdk-services-and-workbench.md): Hermes SDK Plugin + dashboard backend, per-profile bound services, Hermes-managed settings/secrets, profile-scoped child environment, and the integrated Workbench UI; amended by ADR 0005 for the Workbench and Text tools tabs.
 - [ADR 0005](docs/adr/0005-remove-editor-and-stateless-text-tools.md): removal of the Editor and working-document system, stateless Text tools, shared task options in all add dialogs and a single add-action toolbar.
 - [ADR 0006](docs/adr/0006-host-model-provider-fallback.md): use Hermes's active model provider through the plugin LLM service by default, with CondenseKit provider keys as optional overrides.
+- [ADR 0007](docs/adr/0007-global-pacing-and-optional-parallel-batches.md): global 20-second YouTube pacing, same-domain web retrieval pacing and opt-in bounded parallel batch execution.
 
 The desktop bundle is plain ESM using `jsx()`/`jsxs()` because Hermes loads disk plugins uncompiled. Runtime imports are limited to `@hermes/plugin-sdk`, `react` and `react/jsx-runtime`. Styles use Hermes theme variables, not literal colors. Timers, listeners and injected styles are owned by the plugin context so disable/hot-reload cleans them up.
 
@@ -453,7 +457,7 @@ Release notes live in [docs/releases](docs/releases). Candidate and final tags a
 
 - CondenseKit is a Hermes plugin. There is no standalone PySide application, standalone workbench binary or bundled Hermes.
 - v1 supports a local Hermes backend only.
-- Processing is sequential. One interactive Text tools request may overlap the run's current model request; no other parallel model, acquisition or Hermes-child work is scheduled by CondenseKit.
+- Processing is sequential unless **Parallel LLM processing** is checked; parallel runs cap at 8 concurrent batch model/analysis/research items, with YouTube requests and same-domain web retrieval globally paced. One interactive Text tools request may overlap batch work.
 - No built-in general Markdown viewer or editor, no OCR, no DRM removal, no recursive folder scan, no cloud sync, no cost cap or billing meter, and no multi-user access control.
 - Model, Exa, YouTube and installed-skill quality and behavior follow the configured external services and installed Hermes skills.
 - Release verification uses deterministic fixtures, mocked transports, a stub Hermes executable, local server tests and real installer execution. A graphical Hermes Desktop launch and live external calls are not part of automated CI.

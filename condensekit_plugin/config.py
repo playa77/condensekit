@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     "max_ratio_retries": 2,
     "context_window_tokens": 32000,
     "request_timeout_sec": 300,
+    "parallel_llm": False,
     "last_youtube_url": "",
     "last_words_target": 0,
     "last_web_url": "",
@@ -104,6 +105,8 @@ def validate_config(data: dict[str, Any]) -> dict[str, Any]:
     _int_setting(merged, "max_ratio_retries", 0, 5)
     _int_setting(merged, "context_window_tokens", 4096, 1_000_000)
     _int_setting(merged, "request_timeout_sec", 10, 600)
+    if not isinstance(merged.get("parallel_llm"), bool):
+        raise ValidationError("parallel_llm must be a boolean")
     words = merged.get("last_words_target", 0)
     if isinstance(words, bool) or not isinstance(words, int) or not (words == 0 or 20 <= words <= 10_000):
         raise ValidationError("last_words_target must be 0 or 20 to 10000")

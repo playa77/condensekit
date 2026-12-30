@@ -340,13 +340,36 @@ export function Workbench({ ctx }) {
     }
   }
 
+  async function changeParallelLlm(checked) {
+    const value = Boolean(checked)
+    setActionError('')
+    setBoot(prev =>
+      prev && prev.settings
+        ? { ...prev, settings: { ...prev.settings, parallel_llm: value } }
+        : prev
+    )
+    try {
+      const saved = await api.saveSettings({ parallel_llm: value })
+      if (saved && typeof saved === 'object') {
+        setBoot(prev => (prev ? { ...prev, settings: saved } : prev))
+      }
+    } catch (err) {
+      setBoot(prev =>
+        prev && prev.settings
+          ? { ...prev, settings: { ...prev.settings, parallel_llm: !value } }
+          : prev
+      )
+      setActionError(errorMessage(err))
+    }
+  }
+
   async function runBatch() {
     if (runBusy) return
     setRunBusy(true)
     setActionError('')
     setActionStatus('')
     try {
-      const result = await api.runBatch()
+      const result = await api.runBatch({ parallel_llm: Boolean(boot?.settings?.parallel_llm) })
       if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
       setActionStatus('Run started.')
       void refreshBootstrap()
@@ -381,7 +404,7 @@ export function Workbench({ ctx }) {
     try {
       const retried = await api.retryFailed(runId)
       if (retried?.batch) updateBatch(retried.batch)
-      const result = await api.runBatch()
+      const result = await api.runBatch({ parallel_llm: Boolean(boot?.settings?.parallel_llm) })
       if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
       setActionStatus('Failed items re-queued and run started.')
       void refreshBootstrap()
@@ -587,6 +610,8 @@ export function Workbench({ ctx }) {
                 lastRun={lastRun}
                 runRunning={runRunning}
                 runBusy={runBusy}
+                parallelLlm={Boolean(settings?.parallel_llm)}
+                onParallelLlmChange={checked => void changeParallelLlm(checked)}
                 onToggleSelect={toggleSelect}
                 onSelectAll={selectAll}
                 onSelectTask={selectTask}

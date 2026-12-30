@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import html
 import logging
 import math
 import os
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,10 +58,11 @@ EXA_TIMEOUT = 10.0
 EXA_RETRY_WAIT = 1.0
 
 WEB_RETRY_WAITS = (10.0, 30.0)
+WEB_DOMAIN_GAP = 2.0
 YOUTUBE_RETRY_WAITS = (10.0, 30.0)
 YOUTUBE_TIMEOUT = 30.0
-YOUTUBE_REQUEST_GAP = 2.0
-YOUTUBE_CAPTION_GAP = 1.0
+# All YouTube title and caption requests share this global start-to-start gap.
+YOUTUBE_REQUEST_GAP = 20.0
 _CANCEL_SLICE = 0.25
 
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -236,15 +240,17 @@ def _exa_fetch(
         "Accept": "application/json",
         "User-Agent": "condensekit/1.0",
     }
+    exa_domain = _normalize_domain(urlparse(EXA_CONTENTS_URL).hostname or "api.exa.ai")
     try:
         with _http_client(timeout=EXA_TIMEOUT, headers=headers, follow_redirects=True) as client:
             for attempt in range(2):
                 _check_cancel(cancel)
                 try:
-                    response = client.post(
-                        EXA_CONTENTS_URL,
-                        json={"urls": [url], "text": True},
-                    )
+                    with _domain_request_slot(exa_domain, cancel=cancel):
+                        response = client.post(
+                            EXA_CONTENTS_URL,
+                            json={"urls": [url], "text": True},
+                        )
                 except (
                     httpx.TimeoutException,
                     httpx.HTTPError,
@@ -319,11 +325,13 @@ def fetch_web(
         "Accept": WEB_ACCEPT,
         "Accept-Language": WEB_ACCEPT_LANGUAGE,
     }
+    domain = _normalize_domain(fallback_host)
     with _http_client(timeout=timeout, headers=headers, follow_redirects=True) as client:
         for attempt in range(3):
             _check_cancel(cancel)
             try:
-                response = client.get(clean_url)
+                with _domain_request_slot(domain, cancel=cancel):
+                    response = client.get(clean_url)
             except httpx.TimeoutException as exc:
                 raise WebFetchError(
                     f"Timed out fetching {clean_url} after {timeout:g} seconds."
@@ -471,6 +479,64 @@ def _stamp_path() -> Path:
     return cache_dir() / "yttget" / "last-request"
 
 
+def _normalize_domain(host: str) -> str:
+    normalized = (host or "").strip().lower()
+    if "://" in normalized:
+        normalized = urlparse(normalized).hostname or normalized
+    normalized = normalized.rstrip(".")
+    if normalized.startswith("www."):
+        normalized = normalized[4:]
+    return normalized or "unknown"
+
+
+def _domain_stamp_path(host: str) -> Path:
+    digest = hashlib.sha256(_normalize_domain(host).encode("utf-8")).hexdigest()[:32]
+    return cache_dir() / "web-politeness" / f"{digest}.stamp"
+
+
+def _read_stamp_timestamp(fd: int, existed: bool, stat_result: os.stat_result) -> float:
+    raw = os.pread(fd, 128, 0)
+    parsed_stamp: float | None = None
+    if raw:
+        try:
+            parsed_stamp = float(raw.decode("utf-8", "ignore").strip().split()[0])
+        except (ValueError, IndexError):
+            parsed_stamp = None
+        if parsed_stamp is not None and not math.isfinite(parsed_stamp):
+            parsed_stamp = None
+    if parsed_stamp is not None:
+        # Content written by a cooperating tool is authoritative; this
+        # also keeps tests with a controlled clock deterministic.
+        return parsed_stamp
+    if existed or stat_result.st_size > 0:
+        # A companion tool may update the stamp via touch/mtime only.
+        return float(stat_result.st_mtime)
+    return 0.0
+
+
+def _wait_for_stamp_slot(
+    fd: int,
+    existed: bool,
+    stat_result: os.stat_result,
+    min_gap: float,
+    cancel: object,
+    label: str,
+) -> None:
+    last = _read_stamp_timestamp(fd, existed, stat_result)
+    now = time.time()
+    remaining = (last + min_gap) - now if last > 0 else 0.0
+    if remaining > 0:
+        logger.info("Waiting %.2fs for shared %s politeness gap", remaining, label)
+        _cancelable_wait(remaining, cancel)
+    _check_cancel(cancel)
+    now = time.time()
+    payload = f"{now:.6f}\n".encode("ascii")
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(fd, payload)
+    os.ftruncate(fd, len(payload))
+    os.fsync(fd)
+
+
 def _mark_youtube_request(min_gap: float, cancel: object) -> None:
     """Reserve the next YouTube request slot using the shared stamp file."""
     _check_cancel(cancel)
@@ -491,38 +557,54 @@ def _mark_youtube_request(min_gap: float, cancel: object) -> None:
         except OSError as exc:
             raise TranscriptError(f"Could not lock YouTube politeness stamp: {exc}") from exc
         try:
-            raw = os.pread(fd, 128, 0)
-            stat_result = os.fstat(fd)
-            parsed_stamp: float | None = None
-            if raw:
-                try:
-                    parsed_stamp = float(raw.decode("utf-8", "ignore").strip().split()[0])
-                except (ValueError, IndexError):
-                    parsed_stamp = None
-                if parsed_stamp is not None and not math.isfinite(parsed_stamp):
-                    parsed_stamp = None
+            _wait_for_stamp_slot(
+                fd, existed, os.fstat(fd), min_gap, cancel, "YouTube"
+            )
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:  # pragma: no cover - unusual filesystems
+                pass
+    finally:
+        os.close(fd)
 
-            last = 0.0
-            if parsed_stamp is not None:
-                # Content written by a cooperating tool is authoritative; this
-                # also keeps tests with a controlled clock deterministic.
-                last = parsed_stamp
-            elif existed or stat_result.st_size > 0:
-                # A companion tool may update the stamp via touch/mtime only.
-                last = float(stat_result.st_mtime)
 
-            now = time.time()
-            remaining = (last + min_gap) - now if last > 0 else 0.0
-            if remaining > 0:
-                logger.info("Waiting %.2fs for shared YouTube politeness gap", remaining)
-                _cancelable_wait(remaining, cancel)
+@contextmanager
+def _domain_request_slot(domain: str, *, cancel: object = None) -> Iterator[None]:
+    """Serialize and pace connections to one site across threads and processes.
+
+    The exclusive file lock is held for the whole request, so the same domain
+    never has overlapping retrieval connections. A shared start timestamp adds
+    the minimum gap between consecutive request starts.
+    """
+    _check_cancel(cancel)
+    host = _normalize_domain(domain)
+    path = _domain_stamp_path(host)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise WebFetchError(f"Could not prepare web politeness directory: {exc}") from exc
+
+    existed = path.exists()
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise WebFetchError(f"Could not open web politeness stamp: {exc}") from exc
+    try:
+        while True:
             _check_cancel(cancel)
-            now = time.time()
-            payload = f"{now:.6f}\n".encode("ascii")
-            os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, payload)
-            os.ftruncate(fd, len(payload))
-            os.fsync(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                _cancelable_wait(_CANCEL_SLICE, cancel)
+            except OSError as exc:
+                raise WebFetchError(f"Could not lock web politeness stamp: {exc}") from exc
+        try:
+            _wait_for_stamp_slot(
+                fd, existed, os.fstat(fd), WEB_DOMAIN_GAP, cancel, f"{host} web"
+            )
+            yield
         finally:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -866,7 +948,7 @@ def _fetch_english_transcript(
 ) -> tuple[str, str, bool]:
     for attempt in range(3):
         _check_cancel(cancel)
-        _mark_youtube_request(YOUTUBE_CAPTION_GAP, cancel)
+        _mark_youtube_request(YOUTUBE_REQUEST_GAP, cancel)
         try:
             api: Any = _transcript_api_class()()
             direct_fetch = not hasattr(api, "list")

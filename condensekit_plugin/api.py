@@ -87,8 +87,17 @@ def build_router(dashboard_services: Any) -> APIRouter:
         return _call(action)
 
     @router.post("/batch/run")
-    def run_batch() -> dict:
-        return _call(lambda: {"run": service().start_batch()})
+    def run_batch(body: dict | None = Body(default=None)) -> dict:
+        def action():
+            if body is None:
+                return {"run": service().start_batch()}
+            if not isinstance(body, dict):
+                raise ValidationError("Run options must be an object")
+            parallel_llm = body.get("parallel_llm")
+            if "parallel_llm" in body and not isinstance(parallel_llm, bool):
+                raise ValidationError("parallel_llm must be a boolean")
+            return {"run": service().start_batch(parallel_llm=parallel_llm)}
+        return _call(action)
 
     @router.get("/runs")
     def list_runs() -> dict:

@@ -5,6 +5,22 @@ the plugin's public package and HTTP contracts.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in **Parallel LLM processing** checkbox (default off) that runs up to 8 batch model,
+  analysis and research items concurrently while preserving sequential behavior when unchecked.
+  The setting is persisted and may be overridden per run; progress shows multiple active items.
+- Shared cross-process same-domain web retrieval pacing: one in-flight connection per normalized
+  domain plus a 2-second start gap across direct fetches, retries and Exa calls, while distinct
+  domains proceed concurrently.
+
+### Changed
+
+- YouTube title and caption requests now share a global minimum 20-second gap through the
+  existing cross-process politeness stamp, including retry attempts.
+- Batch runner keeps shared-source/output items serialized and allocates analysis/research trees
+  atomically so parallel runs cannot race captures, slugs or deliverables.
+
 ### Fixed
 
 - CondenseKit model work now uses Hermes's active model provider (for example OpenCode Go) through the

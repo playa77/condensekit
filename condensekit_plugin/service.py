@@ -214,7 +214,8 @@ class Service:
         for key in (
             "active_provider", "last_folder", "last_ratios", "ratio_tolerance_pct",
             "max_ratio_retries", "context_window_tokens", "request_timeout_sec",
-            "last_youtube_url", "last_words_target", "last_web_url", "hermes_command",
+            "parallel_llm", "last_youtube_url", "last_words_target", "last_web_url",
+            "hermes_command",
         ):
             if key in body:
                 changes[key] = body[key]
@@ -252,10 +253,12 @@ class Service:
         if active is not None and active.get("status") == "running":
             raise BusyError("A run is already in progress. Wait for it or cancel it before starting another.")
 
-    def start_batch(self) -> dict:
+    def start_batch(self, parallel_llm: bool | None = None) -> dict:
         self._require_config()
         self.assert_idle()
         self.assert_idle_quick_conflict()
+        if parallel_llm is not None and not isinstance(parallel_llm, bool):
+            raise ValidationError("parallel_llm must be a boolean")
         config = self.config_store.load()
         snapshot = self.batch_store.snapshot()
         entries = snapshot["entries"]
@@ -272,6 +275,9 @@ class Service:
         if needs_model and provider is None:
             raise ValidationError("Configure an API key for the active provider before this run")
         runtime = copy.deepcopy(config)
+        runtime["_parallel_llm"] = bool(
+            config.get("parallel_llm", False) if parallel_llm is None else parallel_llm
+        )
         destination = str(next((e.get("destination") for e in entries if e.get("destination")), ""))
         if destination and not Path(destination).is_dir():
             raise ValidationError(f"Destination folder does not exist: {destination}")

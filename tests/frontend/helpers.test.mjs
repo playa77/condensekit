@@ -214,6 +214,7 @@ test('settings payload omits last_* fields, masked values, and blank keys', () =
     ratio_tolerance_pct: 15,
     max_ratio_retries: 2,
     request_timeout_sec: 300,
+    parallel_llm: true,
     hermes_command: 'hermes',
     providers: {
       openrouter: {
@@ -239,6 +240,7 @@ test('settings payload omits last_* fields, masked values, and blank keys', () =
   draft.providers.openrouter.clear_api_key = true
   draft.ratio_tolerance_pct = '22'
   draft.hermes_command = 'hermes-dev'
+  assert.equal(draft.parallel_llm, true)
   const payload = buildSettingsPayload(draft)
   assert.equal('last_folder' in payload, false)
   assert.equal('last_ratios' in payload, false)
@@ -253,6 +255,7 @@ test('settings payload omits last_* fields, masked values, and blank keys', () =
   assert.equal(payload.providers.opencode_go.api_key, 'new-secret')
   assert.equal(payload.ratio_tolerance_pct, 22)
   assert.equal(payload.hermes_command, 'hermes-dev')
+  assert.equal(payload.parallel_llm, true)
 
   draft.exa_api_key = 'exa-secret'
   draft.clear_exa_api_key = true
@@ -366,6 +369,20 @@ test('task status groups multi-step items and folder child counts', () => {
   assert.equal(failed.status, 'failed')
   assert.equal(failed.failedCount, 1)
   assert.equal(failed.detail, '1 failed')
+
+  const parallelRunning = taskStatusFromRun(entry, {
+    items: [
+      { entry_id: 'e1', status: 'running', step: '5x', source: { kind: 'file', path: '/tmp/a.md' } },
+      { entry_id: 'e1', status: 'running', step: '10x', source: { kind: 'file', path: '/tmp/a.md' } }
+    ]
+  })
+  assert.equal(parallelRunning.status, 'running')
+  assert.equal(parallelRunning.label, 'Running (2 active)')
+  assert.equal(runProgress({ items: [
+    { status: 'running' },
+    { status: 'running' },
+    { status: 'ok' }
+  ] }).running, 2)
 
   const folderEntry = {
     id: 'e2',

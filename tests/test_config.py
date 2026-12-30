@@ -65,9 +65,13 @@ def test_validation_rejects_insecure_base_url_and_ranges(tmp_path):
         config_store.update({"ratio_tolerance_pct": 99})
     with pytest.raises(ConfigError):
         config_store.update({"last_ratios": [7]})
+    with pytest.raises(ConfigError):
+        config_store.update({"parallel_llm": "yes"})
+    assert config_store.load()["parallel_llm"] is False
     # localhost HTTP is allowed
     updated = config_store.update({"providers": {"openrouter": {"base_url": "http://127.0.0.1:9000/v1"}}})
     assert updated["providers"]["openrouter"]["base_url"].startswith("http://127")
+    assert config_store.update({"parallel_llm": True})["parallel_llm"] is True
 
 
 def test_secrets_are_stored_in_secret_service_and_survive_other_edits(tmp_path):

@@ -443,6 +443,7 @@ function draftFromSettings(settings) {
     ratio_tolerance_pct: source.ratio_tolerance_pct == null ? "15" : String(source.ratio_tolerance_pct),
     max_ratio_retries: source.max_ratio_retries == null ? "2" : String(source.max_ratio_retries),
     request_timeout_sec: source.request_timeout_sec == null ? "300" : String(source.request_timeout_sec),
+    parallel_llm: Boolean(source.parallel_llm),
     hermes_command: typeof source.hermes_command === "string" ? source.hermes_command : "hermes"
   };
 }
@@ -472,6 +473,7 @@ function buildSettingsPayload(draft) {
     ratio_tolerance_pct: integerOrRaw(value.ratio_tolerance_pct),
     max_ratio_retries: integerOrRaw(value.max_ratio_retries),
     request_timeout_sec: integerOrRaw(value.request_timeout_sec),
+    parallel_llm: Boolean(value.parallel_llm),
     hermes_command: String(value.hermes_command ?? ""),
     providers
   };
@@ -698,11 +700,12 @@ function taskStatusFromRun(entry, run) {
   let label = "Not started";
   let detail = "";
   if (items.length) {
+    const runningItems = items.filter((item) => item.status === "running");
     const runningIndex = items.findIndex((item) => item.status === "running");
     if (runningIndex >= 0) {
       status = "running";
-      label = `Running (step ${runningIndex + 1}/${items.length})`;
-      detail = items[runningIndex]?.source_display || "";
+      label = runningItems.length > 1 ? `Running (${runningItems.length} active)` : `Running (step ${runningIndex + 1}/${items.length})`;
+      detail = runningItems.length > 1 ? `${runningItems.length} active` : runningItems[0]?.source_display || "";
     } else if (counts.failed > 0) {
       status = "failed";
       label = "Failed";
@@ -753,13 +756,15 @@ function runProgress(run) {
   const total = counts.total ?? items.length;
   const done = ok + skipped;
   const processed = done + failed + cancelled;
-  const current = items.find((item) => item.status === "running") || null;
+  const runningItems = items.filter((item) => item.status === "running");
+  const current = runningItems[0] || null;
   return {
     total,
     ok,
     skipped,
     failed,
     cancelled,
+    running: runningItems.length,
     done,
     processed,
     percent: total ? Math.round(processed / total * 100) : 0,
@@ -831,7 +836,7 @@ function createApi(ctx) {
     deleteEntry: (id) => request(`/batch/entries/${encodeURIComponent(id)}`, { method: "DELETE" }),
     reorderBatch: (ids) => request("/batch/reorder", { method: "POST", body: { ids } }),
     clearBatch: () => request("/batch/clear", { method: "POST" }),
-    runBatch: () => request("/batch/run", { method: "POST" }),
+    runBatch: (body) => request("/batch/run", { method: "POST", body: body || {} }),
     getRun: (id) => request(`/runs/${encodeURIComponent(id)}`),
     cancelRun: (id) => request(`/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
     retryFailed: (id) => request(`/runs/${encodeURIComponent(id)}/retry-failed`, { method: "POST" }),
@@ -1500,7 +1505,7 @@ function ActivityDrawer({
                     ] }),
                     /* @__PURE__ */ jsxs2("div", { className: "ck-status-line", "aria-live": "polite", children: [
                       currentProgress.summary,
-                      current ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ""}` : ""
+                      current ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ""}${currentProgress.running > 1 ? ` (+${currentProgress.running - 1} active)` : ""}` : ""
                     ] }),
                     /* @__PURE__ */ jsx2(
                       "progress",
@@ -2721,6 +2726,8 @@ function TaskList({
   lastRun,
   runRunning,
   runBusy,
+  parallelLlm,
+  onParallelLlmChange,
   onToggleSelect,
   onSelectAll,
   onSelectTask,
@@ -2771,6 +2778,26 @@ function TaskList({
           ),
           "Select all"
         ] }),
+        /* @__PURE__ */ jsxs8(
+          "label",
+          {
+            className: "ck-check-row",
+            title: "Run up to 8 model, analysis and research items concurrently. YouTube requests and retrieval connections to the same domain stay globally paced.",
+            children: [
+              /* @__PURE__ */ jsx8(
+                "input",
+                {
+                  type: "checkbox",
+                  checked: Boolean(parallelLlm),
+                  onChange: (event) => onParallelLlmChange(event.target.checked),
+                  disabled: runBusy,
+                  "aria-label": "Parallel LLM processing for batch runs"
+                }
+              ),
+              "Parallel LLM processing"
+            ]
+          }
+        ),
         runRunning ? /* @__PURE__ */ jsx8(
           "button",
           {
@@ -2799,7 +2826,7 @@ function TaskList({
         /* @__PURE__ */ jsxs8("span", { children: [
           "Working · ",
           progress.summary,
-          progress.current ? ` · ${progress.current.source_display || progress.current.operation}` : ""
+          progress.current ? ` · ${progress.current.source_display || progress.current.operation}${progress.running > 1 ? ` (+${progress.running - 1} active)` : ""}` : ""
         ] }),
         /* @__PURE__ */ jsxs8("div", { className: "ck-row ck-row-wrap", children: [
           /* @__PURE__ */ jsx8("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: onOpenActivity, children: "Open activity" }),
@@ -3349,13 +3376,31 @@ function Workbench({ ctx }) {
     } catch {
     }
   }
+  async function changeParallelLlm(checked) {
+    const value = Boolean(checked);
+    setActionError("");
+    setBoot(
+      (prev) => prev && prev.settings ? { ...prev, settings: { ...prev.settings, parallel_llm: value } } : prev
+    );
+    try {
+      const saved = await api.saveSettings({ parallel_llm: value });
+      if (saved && typeof saved === "object") {
+        setBoot((prev) => prev ? { ...prev, settings: saved } : prev);
+      }
+    } catch (err) {
+      setBoot(
+        (prev) => prev && prev.settings ? { ...prev, settings: { ...prev.settings, parallel_llm: !value } } : prev
+      );
+      setActionError(errorMessage(err));
+    }
+  }
   async function runBatch() {
     if (runBusy) return;
     setRunBusy(true);
     setActionError("");
     setActionStatus("");
     try {
-      const result = await api.runBatch();
+      const result = await api.runBatch({ parallel_llm: Boolean(boot?.settings?.parallel_llm) });
       if (result?.run) setBoot((prev) => prev ? { ...prev, active_run: result.run } : prev);
       setActionStatus("Run started.");
       void refreshBootstrap();
@@ -3388,7 +3433,7 @@ function Workbench({ ctx }) {
     try {
       const retried = await api.retryFailed(runId);
       if (retried?.batch) updateBatch(retried.batch);
-      const result = await api.runBatch();
+      const result = await api.runBatch({ parallel_llm: Boolean(boot?.settings?.parallel_llm) });
       if (result?.run) setBoot((prev) => prev ? { ...prev, active_run: result.run } : prev);
       setActionStatus("Failed items re-queued and run started.");
       void refreshBootstrap();
@@ -3578,6 +3623,8 @@ function Workbench({ ctx }) {
                   lastRun,
                   runRunning,
                   runBusy,
+                  parallelLlm: Boolean(settings?.parallel_llm),
+                  onParallelLlmChange: (checked) => void changeParallelLlm(checked),
                   onToggleSelect: toggleSelect,
                   onSelectAll: selectAll,
                   onSelectTask: selectTask,

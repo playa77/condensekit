@@ -28,7 +28,7 @@ export function createApi(ctx) {
     deleteEntry: id => request(`/batch/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     reorderBatch: ids => request('/batch/reorder', { method: 'POST', body: { ids } }),
     clearBatch: () => request('/batch/clear', { method: 'POST' }),
-    runBatch: () => request('/batch/run', { method: 'POST' }),
+    runBatch: body => request('/batch/run', { method: 'POST', body: body || {} }),
     getRun: id => request(`/runs/${encodeURIComponent(id)}`),
     cancelRun: id => request(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     retryFailed: id => request(`/runs/${encodeURIComponent(id)}/retry-failed`, { method: 'POST' }),

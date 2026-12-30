@@ -280,7 +280,7 @@ export function ActivityDrawer({
                   <div className="ck-status-line" aria-live="polite">
                     {currentProgress.summary}
                     {current
-                      ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}`
+                      ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}${currentProgress.running > 1 ? ` (+${currentProgress.running - 1} active)` : ''}`
                       : ''}
                   </div>
                   <progress

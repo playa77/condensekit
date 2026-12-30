@@ -10,6 +10,8 @@ export function TaskList({
   lastRun,
   runRunning,
   runBusy,
+  parallelLlm,
+  onParallelLlmChange,
   onToggleSelect,
   onSelectAll,
   onSelectTask,
@@ -59,6 +61,19 @@ export function TaskList({
             />
             Select all
           </label>
+          <label
+            className="ck-check-row"
+            title="Run up to 8 model, analysis and research items concurrently. YouTube requests and retrieval connections to the same domain stay globally paced."
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(parallelLlm)}
+              onChange={event => onParallelLlmChange(event.target.checked)}
+              disabled={runBusy}
+              aria-label="Parallel LLM processing for batch runs"
+            />
+            Parallel LLM processing
+          </label>
           {runRunning ? (
             <button
               type="button"
@@ -88,7 +103,9 @@ export function TaskList({
           <div className="ck-row ck-row-between ck-row-wrap">
             <span>
               Working · {progress.summary}
-              {progress.current ? ` · ${progress.current.source_display || progress.current.operation}` : ''}
+              {progress.current
+                ? ` · ${progress.current.source_display || progress.current.operation}${progress.running > 1 ? ` (+${progress.running - 1} active)` : ''}`
+                : ''}
             </span>
             <div className="ck-row ck-row-wrap">
               <button type="button" className="ck-btn" data-size="small" onClick={onOpenActivity}>

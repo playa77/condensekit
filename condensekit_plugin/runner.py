@@ -1,7 +1,8 @@
-"""Sequential plan expansion and execution for mixed CondenseKit batches."""
+"""Plan expansion and sequential or optional bounded-parallel execution."""
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import logging
 import os
@@ -10,6 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,6 @@ from .hermes_delegate import (
 )
 from .llm import ProviderSettings
 from .naming import (
-    allocate_research_slug,
     analysis_output,
     capture_output,
     file_output,
@@ -56,6 +57,8 @@ from .output import write_new
 from .paths import data_dir, ensure_private_dir, research_dir
 
 _logger = logging.getLogger("condensekit")
+PARALLEL_LLM_WORKERS = 8
+_PARALLEL_WAIT_SLICE = 0.25
 
 
 def _now() -> str:
@@ -87,6 +90,7 @@ class BatchRunner:
         self.on_change = on_change
         self.child_env = child_env
         self._lock = threading.RLock()
+        self._research_lock = threading.Lock()
         self._runs: dict[str, dict] = {}
         self._cancels: dict[str, threading.Event] = {}
         self._lock_handle: Any = None
@@ -193,6 +197,9 @@ class BatchRunner:
                 "log_seq": 0,
                 "fatal": "",
                 "cancelled": False,
+                "parallel_llm": bool(
+                    config.get("_parallel_llm", config.get("parallel_llm", False))
+                ),
                 "destination": config.get("_destination", ""),
             }
             cancel = threading.Event()
@@ -379,6 +386,30 @@ class BatchRunner:
         items = self._plan(entries, run, cancel)
         self._publish(run)
         research_root = Path(config.get("_research_root") or research_dir())
+        if config.get("_parallel_llm", config.get("parallel_llm", False)):
+            halted = self._execute_parallel(run, items, config, provider, cancel, research_root)
+        else:
+            halted = self._execute_sequential(run, items, config, provider, cancel, research_root)
+
+        counts = self._counts(run["items"])
+        run["counts"] = counts
+        run["finished_at"] = _now()
+        if cancel.is_set():
+            run["status"] = "cancelled"
+        elif halted:
+            run["status"] = "failed"
+        elif any(i["status"] == "cancelled" for i in run["items"]):
+            run["status"] = "cancelled"
+        else:
+            run["status"] = "completed"
+        _logger.info(
+            "Run @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s",
+            "OK" if run["status"] == "completed" else run["status"].upper(),
+            counts["ok"], counts["skipped"], counts["failed"], counts["cancelled"], cancel.is_set(),
+        )
+        self._publish(run)
+
+    def _execute_sequential(self, run: dict, items: list[dict], config: dict, provider: ProviderSettings | None, cancel: threading.Event, research_root: Path) -> bool:
         halted = False
         for index, item in enumerate(items):
             item["started_index"] = index
@@ -402,52 +433,156 @@ class BatchRunner:
                 continue
             item["status"] = "running"
             self._publish(run)
-            try:
-                self._run_item(item, config, provider, cancel, research_root)
-                if item["status"] == "running":
-                    item["status"] = "ok"
-            except Cancelled as exc:
-                item["status"] = "cancelled"
-                item["message"] = str(exc)
-                _logger.info("%s @%s CANCELLED", item["source_display"], item["step"])
-            except ModelAuthError as exc:
-                item["status"] = "error"
-                item["message"] = str(exc)
+            auth_exc = self._run_claimed_item(item, config, provider, cancel, research_root)
+            if auth_exc is not None:
                 halted = True
-                run["fatal"] = f"Authentication failure halted the run: {exc}"
-                _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], exc)
-            except OutputExists as exc:
-                item["status"] = "skipped"
-                item["message"] = f"Output already exists: {exc}"
-                _logger.info("%s @%s SKIPPED %s", item["source_display"], item["step"], item["message"])
-            except CondenseError as exc:
-                item["status"] = "error"
-                item["message"] = str(exc)
-                _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], exc)
-            except Exception as exc:  # isolate unexpected parser/library failures
-                item["status"] = "error"
-                item["message"] = f"Unexpected {type(exc).__name__}: {exc}"
-                _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], item["message"])
+                run["fatal"] = f"Authentication failure halted the run: {auth_exc}"
             run["counts"] = self._counts(run["items"])
             self._publish(run)
+        return halted
 
-        counts = self._counts(run["items"])
-        run["counts"] = counts
-        run["finished_at"] = _now()
-        if cancel.is_set():
-            run["status"] = "cancelled"
-        elif halted:
-            run["status"] = "failed"
-        elif any(i["status"] == "cancelled" for i in run["items"]):
-            run["status"] = "cancelled"
-        else:
-            run["status"] = "completed"
-        _logger.info(
-            "Run @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s",
-            "OK" if run["status"] == "completed" else run["status"].upper(),
-            counts["ok"], counts["skipped"], counts["failed"], counts["cancelled"], cancel.is_set(),
-        )
+    def _run_claimed_item(self, item: dict, config: dict, provider: ProviderSettings | None, cancel: threading.Event, research_root: Path) -> ModelAuthError | None:
+        try:
+            self._run_item(item, config, provider, cancel, research_root)
+            if item["status"] == "running":
+                item["status"] = "ok"
+        except Cancelled as exc:
+            item["status"] = "cancelled"
+            item["message"] = str(exc)
+            _logger.info("%s @%s CANCELLED", item["source_display"], item["step"])
+        except ModelAuthError as exc:
+            item["status"] = "error"
+            item["message"] = str(exc)
+            _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], exc)
+            return exc
+        except OutputExists as exc:
+            item["status"] = "skipped"
+            item["message"] = f"Output already exists: {exc}"
+            _logger.info("%s @%s SKIPPED %s", item["source_display"], item["step"], item["message"])
+        except CondenseError as exc:
+            item["status"] = "error"
+            item["message"] = str(exc)
+            _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], exc)
+        except Exception as exc:  # isolate unexpected parser/library failures
+            item["status"] = "error"
+            item["message"] = f"Unexpected {type(exc).__name__}: {exc}"
+            _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], item["message"])
+        return None
+
+    @staticmethod
+    def _parallel_group_key(item: dict) -> str:
+        """Group items that share a source/output target so they serialize safely."""
+        source = item["source"]
+        kind = source["kind"]
+        destination = item.get("destination") or ""
+        if kind == "file":
+            path = Path(source["path"])
+            folder = destination or str(path.parent)
+            return f"file:{folder}:{path.stem}"
+        if kind == "url":
+            return f"url:{destination}:{source['url'].strip()}"
+        if kind == "youtube":
+            return f"youtube:{destination}:{source['ref'].strip()}"
+        origin = source.get("path") or source.get("url") or source.get("ref") or ""
+        return f"{kind}:{destination}:{origin}"
+
+    def _execute_parallel(self, run: dict, items: list[dict], config: dict, provider: ProviderSettings | None, cancel: threading.Event, research_root: Path) -> bool:
+        state_lock = threading.RLock()
+        halt_event = threading.Event()
+        halt_state = {"halted": False}
+        cond = threading.Condition()
+        pending: list[int] = []
+        in_flight: set[str] = set()
+        for index, item in enumerate(items):
+            item["started_index"] = index
+            if item["status"] == "error":
+                _logger.error("%s ERROR %s", item["source_display"], item["message"])
+                continue
+            if item["duplicate"]:
+                item["status"] = "skipped"
+                item["message"] = "Duplicate work already planned earlier in this run"
+                _logger.info("%s @%s SKIPPED duplicate run item", item["source_display"], item["step"])
+                continue
+            if cancel.is_set():
+                item["status"] = "cancelled"
+                item["message"] = "Cancelled before step"
+                _logger.info("%s @%s CANCELLED", item["source_display"], item["step"])
+                continue
+            pending.append(index)
+        with state_lock:
+            run["counts"] = self._counts(run["items"])
         self._publish(run)
+        if not pending:
+            return False
+
+        def claim() -> tuple[int, str] | None:
+            with cond:
+                while True:
+                    if not pending:
+                        return None
+                    for pos, idx in enumerate(pending):
+                        key = self._parallel_group_key(items[idx])
+                        if key not in in_flight:
+                            del pending[pos]
+                            in_flight.add(key)
+                            return idx, key
+                    cond.wait(timeout=_PARALLEL_WAIT_SLICE)
+
+        def worker() -> None:
+            while True:
+                claimed = claim()
+                if claimed is None:
+                    return
+                idx, key = claimed
+                item = items[idx]
+                try:
+                    if halt_event.is_set():
+                        message = "Not run: run halted after authentication failure"
+                        with state_lock:
+                            item["status"] = "cancelled"
+                            item["message"] = message
+                            run["counts"] = self._counts(run["items"])
+                            self._publish(run)
+                        _logger.info("%s @%s CANCELLED", item["source_display"], item["step"])
+                        continue
+                    if cancel.is_set():
+                        message = "Cancelled before step"
+                        with state_lock:
+                            item["status"] = "cancelled"
+                            item["message"] = message
+                            run["counts"] = self._counts(run["items"])
+                            self._publish(run)
+                        _logger.info("%s @%s CANCELLED", item["source_display"], item["step"])
+                        continue
+                    with state_lock:
+                        item["status"] = "running"
+                        self._publish(run)
+                    working = copy.deepcopy(item)
+                    auth_exc = self._run_claimed_item(working, config, provider, cancel, research_root)
+                    with state_lock:
+                        item.clear()
+                        item.update(working)
+                        if auth_exc is not None:
+                            halt_event.set()
+                            if not halt_state["halted"]:
+                                halt_state["halted"] = True
+                                run["fatal"] = f"Authentication failure halted the run: {auth_exc}"
+                        run["counts"] = self._counts(run["items"])
+                        self._publish(run)
+                finally:
+                    with cond:
+                        in_flight.discard(key)
+                        cond.notify_all()
+
+        worker_count = min(PARALLEL_LLM_WORKERS, len(pending))
+        with ThreadPoolExecutor(
+            max_workers=worker_count,
+            thread_name_prefix=f"condensekit-{run['id']}",
+        ) as pool:
+            futures = [pool.submit(worker) for _ in range(worker_count)]
+            for future in futures:
+                future.result()
+        return bool(halt_state["halted"])
 
     def _folder_for(self, item: dict, source_folder: Path | None = None) -> Path:
         destination = item.get("destination")
@@ -644,17 +779,40 @@ class BatchRunner:
 
     def _allocate_analysis(self, base_slug: str, research_root: Path, folder: Path, stem: str) -> tuple[Path, Path, Path]:
         copy_path = analysis_output(folder, stem)
-        for n in range(1, 10_000):
-            slug = base_slug if n == 1 else f"{base_slug}-{n}"
-            tree = research_root / slug
-            if not tree.exists():
+        with self._research_lock:
+            research_root.mkdir(parents=True, exist_ok=True)
+            for n in range(1, 10_000):
+                slug = base_slug if n == 1 else f"{base_slug}-{n}"
+                tree = research_root / slug
+                if tree.exists():
+                    continue
+                try:
+                    tree.mkdir(mode=0o700)
+                except FileExistsError:
+                    continue
                 return tree, tree / "08_report" / "report.md", copy_path
         raise HermesRunError("Unable to allocate analysis run directory")
+
+    def _allocate_research(self, base_slug: str, research_root: Path, folder: Path) -> tuple[str, Path, Path]:
+        with self._research_lock:
+            research_root.mkdir(parents=True, exist_ok=True)
+            for n in range(1, 10_000):
+                slug = base_slug if n == 1 else f"{base_slug}-{n}"
+                tree = research_root / slug
+                copy_path = research_output(folder, slug)
+                if tree.exists() or copy_path.exists():
+                    continue
+                try:
+                    tree.mkdir(mode=0o700)
+                except FileExistsError:
+                    continue
+                return slug, tree, copy_path
+        raise HermesRunError("Unable to allocate a unique research slug")
 
     def _run_research(self, item: dict, prepared: PreparedSource, config: dict, cancel: threading.Event, research_root: Path) -> None:
         source_path, source_kind = self._materialize_source_for_delegate(prepared)
         base_slug = research_slug(item["instructions"], prepared.stem, batched=bool(item.get("batched")))
-        slug, tree, copy_path = allocate_research_slug(base_slug, research_root, prepared.folder)
+        slug, tree, copy_path = self._allocate_research(base_slug, research_root, prepared.folder)
         report_path = tree / "08_report" / "report.md"
         prompt = build_research_prompt(
             source_path=source_path, source_kind=source_kind, slug=slug,

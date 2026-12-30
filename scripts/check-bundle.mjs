@@ -51,6 +51,19 @@ if (!fs.existsSync(bundlePath)) {
     if (/<\/[A-Za-z][\w.]*\s*>/.test(source)) {
       fail('bundle appears to contain uncompiled JSX')
     }
+    // The workbench must have a persistently visible entry point. A palette
+    // command and keybind alone are not discoverable enough (the rc.1/rc.2 bug).
+    for (const symbol of ['ROUTES_AREA', 'SIDEBAR_NAV_AREA']) {
+      if (!new RegExp(`import\\s*\\{[^}]*\\b${symbol}\\b[^}]*\\}\\s*from\\s*["']@hermes/plugin-sdk["']`).test(source)) {
+        fail(`bundle does not import ${symbol}; the workbench needs a route and visible sidebar/rail row`)
+      }
+    }
+    if (!source.includes('area: SIDEBAR_NAV_AREA') || !source.includes('label: "Condense"')) {
+      fail('bundle does not contribute a visible Condense sidebar/rail row')
+    }
+    if (!source.includes('var WORKBENCH_ROUTE = "/condensekit"')) {
+      fail('bundle does not define the /condensekit workbench route')
+    }
   }
 }
 

@@ -36,8 +36,14 @@ def test_daily_sequence_scans_highest_and_expands_beyond_999(tmp_path):
     assert name == "2026-12-29-1001.md"
     name, _ = next_daily_sequence(tmp_path, "txt", date(2026, 12, 29))
     assert name == "2026-12-29-1000.txt"
-    path = allocate_daily_write(tmp_path, "md", "new\n")
-    assert path.name == "2026-12-29-1001.md"
+    # Allocation uses the current local date at write time; seed that date rather
+    # than assuming the test suite runs on a fixed day.
+    allocate_dir = tmp_path / "allocate"
+    allocate_dir.mkdir()
+    today = date.today().isoformat()
+    (allocate_dir / f"{today}-001.md").write_text("existing")
+    path = allocate_daily_write(allocate_dir, "md", "new\n")
+    assert path.name == f"{today}-002.md"
     assert path.read_text() == "new\n"
 
 

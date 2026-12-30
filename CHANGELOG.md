@@ -3,6 +3,16 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [1.0.0-rc.3] — 2026-12-30
+
+### Fixed
+
+- The workbench now registers a full `ROUTES_AREA` page and a visible
+  `SIDEBAR_NAV_AREA` row labelled **Condense**. It can no longer be reached only
+  through the command palette and keybind.
+- The palette entry is capitalized and carries search keywords; navigation from
+  the sidebar, palette and keybind all opens the same `/condensekit` page.
+
 ## [1.0.0-rc.2] — 2026-12-29
 
 ### Added

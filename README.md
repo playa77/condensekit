@@ -4,7 +4,7 @@ CondenseKit is a private, local-first document workbench for [Hermes Desktop](ht
 
 The workbench is a native workspace tab and settings page. The Python backend runs inside the Hermes gateway. CondenseKit adds no server, account, telemetry, cloud storage or database.
 
-> **Current status:** `v1.0.0-rc.2` release candidate. The executable and script support Ubuntu, Debian and compatible derivatives on Linux x86_64 with a local Hermes backend.
+> **Current status:** `v1.0.0-rc.3` release candidate. The executable and script support Ubuntu, Debian and compatible derivatives on Linux x86_64 with a local Hermes backend.
 
 ---
 
@@ -13,7 +13,7 @@ The workbench is a native workspace tab and settings page. The Python backend ru
 On Ubuntu or Debian (x86_64), paste this into a terminal:
 
 ```bash
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.2/install.sh | bash
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh | bash
 ```
 
 The script:
@@ -31,15 +31,15 @@ Set variables on the command line before `bash`:
 
 ```bash
 # Replace only an existing CondenseKit installation.
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.2/install.sh \
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh \
   | CONDENSEKIT_FORCE=1 bash
 
 # Install files only; do not call the Hermes CLI (for image builds, administrators, etc.).
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.2/install.sh \
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh \
   | CONDENSEKIT_NO_ENABLE=1 bash
 
 # Avoid the tool-override prompt in non-interactive terminal sessions.
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.2/install.sh \
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh \
   | CONDENSEKIT_YES=1 bash
 ```
 
@@ -49,7 +49,7 @@ curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.2/
 | `CONDENSEKIT_FORCE` | `0` | `1` passes `--force`; only a recognized CondenseKit directory can be replaced |
 | `CONDENSEKIT_NO_ENABLE` | `0` | `1` skips `hermes plugins enable condensekit` |
 | `CONDENSEKIT_YES` | `0` | `1` passes `--no-allow-tool-override` to Hermes's enable command |
-| `CONDENSEKIT_VERSION` | release tag of the script | Release tag to download (`v1.0.0-rc.2`) |
+| `CONDENSEKIT_VERSION` | release tag of the script | Release tag to download (`v1.0.0-rc.3`) |
 | `CONDENSEKIT_BASE_URL` | GitHub release download URL | Alternate release mirror; the same asset names and `SHA256SUMS` are required |
 
 The script does not change Hermes configuration, enable the desktop half, install Hermes, store provider keys or modify another plugin. It requires the Bash and GNU coreutils already present on Ubuntu/Debian.
@@ -60,7 +60,7 @@ After the command completes:
 
 1. Restart or reload the Hermes backend if Hermes asks.
 2. Open **Capabilities → Plugins**, rescan if needed, and enable **Condense**. A newly installed unified package's desktop half is opt-in.
-3. Run **⌘K → Condense: open workbench** (or the registered shortcut). The workbench opens as a tab in the main workspace.
+3. Click **Condense** in the left sidebar (classic shell) or global rail (redesigned shell), or run **⌘K → Condense: Open workbench**. The workbench opens at `/condensekit` in the workspace.
 4. Open **Settings** in the tab and enter the model provider key. Provider settings are separate from Hermes's conversational model settings.
 
 The backend is mounted at `/api/plugins/condensekit/*`.
@@ -310,7 +310,7 @@ This release targets a local backend. On a remote Hermes gateway, a path chosen 
 | Checksum verification failed | Do not run the download. Re-run the official release URL; the executable and `SHA256SUMS` did not match. |
 | Installer refuses to overwrite | An existing CondenseKit install is present. Re-run with `CONDENSEKIT_FORCE=1`; unrelated directories are never replaced. |
 | `hermes plugins enable` failed or prompted | Run `hermes plugins enable condensekit` in a terminal, approve declared dependencies, then restart/reload Hermes. |
-| Plugin files exist but the tab is absent | Enable both halves: agent half through Hermes plugins, desktop half under **Capabilities → Plugins**. Rescan after installing or updating. |
+| Condense UI is not visible | Enable both halves: agent half through Hermes plugins, desktop half under **Capabilities → Plugins**. Restart/reload or rescan after installing/updating. The workbench entry is the **Condense** row in the sidebar/global rail; the command palette and `mod+alt+shift+c` are secondary entry points. |
 | Backend routes return 404 | The agent half is not enabled for the selected agent, routes mounted before installation, or the backend has not restarted. |
 | No `hermes` command found | Add Hermes's CLI to PATH or enable CondenseKit through Hermes itself. Model features work without it; analysis and research do not. |
 | Analysis/research says report missing | The child exited without writing the required report. Check the installed skill and inspect the named Hermes session. |
@@ -399,7 +399,7 @@ CI runs on Ubuntu with Python 3.12 and Node 22:
 
 ## Release artifacts
 
-A release tag such as `v1.0.0-rc.2` publishes:
+A release tag such as `v1.0.0-rc.3` publishes:
 
 | Asset | Description |
 | --- | --- |

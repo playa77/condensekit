@@ -425,10 +425,7 @@ export function WebSourceDialog({
     setError('')
     try {
       const folder = await onPickFolder()
-      if (!folder) {
-        setError('Could not choose folder.')
-        return
-      }
+      if (!folder) return
       setDestination(folder.path)
       if (onPersistSetting) onPersistSetting({ last_folder: folder.path })
     } catch (err) {

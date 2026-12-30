@@ -6,6 +6,7 @@ import { TaskRow } from './TaskRow.jsx'
 export function TaskList({
   entries,
   selectedIds,
+  titles,
   activeRun,
   lastRun,
   runRunning,
@@ -152,6 +153,7 @@ export function TaskList({
               entry={entry}
               index={index}
               total={entries.length}
+              titles={titles}
               selected={selectedIds.has(entry.id)}
               status={statusInfo.get(entry.id) || taskStatusFromRun(entry, null)}
               runRunning={runRunning}

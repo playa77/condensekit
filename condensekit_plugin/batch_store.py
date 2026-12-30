@@ -29,7 +29,7 @@ def _read(path: Path, default: Any) -> Any:
     except FileNotFoundError:
         return copy.deepcopy(default)
     except (OSError, ValueError) as exc:
-        raise CondenseError(f"Cannot read batch state {path}: {exc}") from exc
+        raise CondenseError(f"Cannot read task list state {path}: {exc}") from exc
 
 
 def _write(path: Path, value: Any) -> None:

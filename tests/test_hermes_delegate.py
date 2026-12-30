@@ -207,6 +207,7 @@ def test_minimal_profile_env_keeps_runtime_allowlist_and_serving_home(monkeypatc
     monkeypatch.setenv("PATH", "/custom/bin")
     monkeypatch.setenv("HOME", "/custom/home")
     monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setenv("HERMES_HOME", "/ambient/home")
     monkeypatch.setenv("HERMES_YOLO_MODE", "1")
     monkeypatch.setenv("HERMES_ACP_AUTO_APPROVE", "1")
     monkeypatch.setenv("UNRELATED_SECRET_TOKEN", "must-not-leak")
@@ -219,3 +220,11 @@ def test_minimal_profile_env_keeps_runtime_allowlist_and_serving_home(monkeypatc
     assert "HERMES_ACP_AUTO_APPROVE" not in env
     assert "UNRELATED_SECRET_TOKEN" not in env
     assert "HERMES_ACP_AUTO_APPROVE" in APPROVAL_BYPASS_ENV
+
+
+def test_minimal_profile_env_none_does_not_inherit_ambient_hermes_home(monkeypatch):
+    monkeypatch.setenv("PATH", "/custom/bin")
+    monkeypatch.setenv("HERMES_HOME", "/ambient/home")
+    env = minimal_profile_env(None)
+    assert env["PATH"] == "/custom/bin"
+    assert "HERMES_HOME" not in env

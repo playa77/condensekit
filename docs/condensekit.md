@@ -319,7 +319,7 @@ Non-secret configuration shall be stored in Hermes plugin settings (`plugins.ent
 Settings shall expose: active provider; each provider's base URL and write-only API key entry with masked presence only (no show-all or reveal toggle); model identifier for the active provider; context window tokens; ratio tolerance percentage; maximum ratio retries; request timeout seconds; Exa API key (write-only and masked); and Hermes CLI command. Validation failures shall show a visible warning and keep the dialog open. Saving shall merge edited fields into the loaded configuration and shall never reset unedited fields such as a stored YouTube URL. *(E-030, E-031)*
 
 **FR-28 — Persisted user selections.**
-The application shall persist and restore the last selected folder, selected ratios, word-target selection (0 means off), last used YouTube URL, last used web URL, Exa key, and Hermes command. Ratio, word-target, and URL edits shall persist as they happen; a Settings save shall preserve them. *(E-021, E-030)*
+The application shall persist and restore the last selected folder, last used YouTube URL, last used web URL, Exa key, and Hermes command. Task dialogs shall default to Summarize with the 10× ratio and shall no longer restore `last_ratios` or `last_words_target`; those fields remain accepted in stored configuration for compatibility. URL and destination edits shall persist as they happen; a Settings save shall preserve them. *(E-021, E-030)*
 
 **FR-29 — Run preconditions and input guards.**
 Before starting any run the application shall validate: a valid folder; at least one length target or the analysis option; an API key for the active provider when any summarization, translation, proofreading, or topic-suggestion work will run; non-empty paste text for paste actions; a full `http(s)` URL for web mode; a valid YouTube identifier or URL for video mode; non-empty instructions for deep research; and a resolvable Hermes CLI before deep research. Invalid input shall be logged as an error and no worker shall start. A non-blocking banner shall be shown while the active provider has no API key. Analysis-only folder runs and deep-research runs do not require the app API key. *(E-030, E-031)*
@@ -449,20 +449,20 @@ Location: non-secret configuration in Hermes plugin settings (`plugins.entries.c
 | `active_provider` | `openrouter` or `opencode_go` | `openrouter` | Selected gateway |
 | `model_id` | String mirror of the active provider's model | OpenRouter default | Legacy compatibility mirror |
 | `last_folder` | String | empty | Last selected working folder |
-| `last_ratios` | List of integers drawn from 5, 10, 20; legacy single `last_ratio` migrated | `[10]` | Restored ratio selection |
+| `last_ratios` | List of integers drawn from 5, 10, 20; legacy single `last_ratio` migrated | `[10]` | Accepted legacy field; not restored |
 | `ratio_tolerance_pct` | Integer 5–50 | 15 | Allowed deviation from target visible words |
 | `max_ratio_retries` | Integer 0–5 | 2 | Maximum corrective length retries |
 | `context_window_tokens` | Integer 4,096–1,000,000 | 32,000 | Context budget for single-pass and map-reduce decisions |
 | `request_timeout_sec` | Integer 10–600 | 300 | Per-request model timeout |
 | `last_youtube_url` | String | empty | Restored YouTube input |
-| `last_words_target` | Integer; 0 or 20–10,000 | 0 | Restored word-target selection; 0 means off |
+| `last_words_target` | Integer; 0 or 20–10,000 | 0 | Accepted legacy field; not restored; 0 means off |
 | `last_web_url` | String | empty | Restored web-page URL |
 | `exa_api_key` | Declared secret `CONDENSEKIT_EXA_API_KEY` in Hermes profile secrets; write-only, masked and redacted | empty | Optional Exa retrieval key |
 | `hermes_command` | Non-empty string | `hermes` | Hermes CLI command for analysis/research |
 | `providers.openrouter` | Object: label, base_url, model_id in plugin settings; api_key stored as declared secret `CONDENSEKIT_OPENROUTER_API_KEY` (write-only) | Label OpenRouter; base `https://openrouter.ai/api/v1`; model `z-ai/glm-5.3-flash`; key empty | OpenRouter profile |
 | `providers.opencode_go` | Object: label, base_url, model_id in plugin settings; api_key stored as declared secret `CONDENSEKIT_OPENCODE_GO_API_KEY` (write-only) | Label OpenCode Go; base `https://opencode.ai/inference/go/openai/v1`; model `glm-5.3-flash`; key empty | OpenCode Go profile |
 
-Additional environment controls observed for testing and diagnostics: legacy configuration migration path override (tests only), log path override, debug log level, and the XDG cache base used for the shared YouTube politeness stamp. *(E-021, E-032)*
+Additional environment controls observed for development and diagnostics: legacy configuration migration path override (`CONDENSEKIT_CONFIG_PATH`, intended for development and tests), log path override, debug log level, and the XDG cache base used for the shared YouTube politeness stamp. *(E-021, E-032)*
 
 ### 6.5 Filesystem and naming conventions
 

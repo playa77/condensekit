@@ -314,7 +314,7 @@ Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain
 | Analysis/research audit trees | `~/RESEARCH/<slug>/` | Full child output; report at `08_report/report.md` |
 | Plugin installation | `$HERMES_HOME/plugins/condensekit` | Installed code, manifests and built desktop half |
 
-Runtime directory overrides for development/tests: `CONDENSEKIT_LOG_PATH`, `CONDENSEKIT_DATA_DIR`, `CONDENSEKIT_CACHE_DIR`, `CONDENSEKIT_RESEARCH_DIR`, `CONDENSEKIT_DEBUG`. `CONDENSEKIT_CONFIG_PATH` is a test-only legacy migration fixture override.
+Runtime directory overrides for development/tests: `CONDENSEKIT_LOG_PATH`, `CONDENSEKIT_DATA_DIR`, `CONDENSEKIT_CACHE_DIR`, `CONDENSEKIT_RESEARCH_DIR`, `CONDENSEKIT_DEBUG`. `CONDENSEKIT_CONFIG_PATH` overrides the legacy migration path and is intended for development and tests.
 
 ### Security properties
 

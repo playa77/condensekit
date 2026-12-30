@@ -12,7 +12,8 @@ import {
   runProgress,
   statusLabel,
   stepLabel,
-  taskStatusFromRun
+  taskStatusFromRun,
+  workdocTitle
 } from '../helpers.js'
 
 const ACTIVITY_TABS = ['current', 'history', 'log']
@@ -100,8 +101,8 @@ function RunItem({ item, onRevealPath }) {
   )
 }
 
-function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
-  const groups = groupRunItemsByTask(run, entries)
+function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) {
+  const groups = groupRunItemsByTask(run, entries, titles)
   if (!run?.items?.length) {
     return <div className="ck-empty">This run has no expanded items yet.</div>
   }
@@ -139,6 +140,7 @@ export function ActivityDrawer({
   lastRun,
   recentRuns,
   entries,
+  titles,
   quickJobs,
   logs,
   onClearLogs,
@@ -238,19 +240,19 @@ export function ActivityDrawer({
           ))}
         </div>
 
-        {tab === 'current' ? (
-          <div
-            id="ck-activity-panel-current"
-            className="ck-drawer-body"
-            role="tabpanel"
-            aria-labelledby="ck-activity-tab-current"
-          >
+        <div
+          id="ck-activity-panel-current"
+          className={`ck-drawer-body${tab === 'current' ? '' : ' ck-hidden'}`}
+          role="tabpanel"
+          aria-labelledby="ck-activity-tab-current"
+          hidden={tab !== 'current'}
+        >
             {quickActive.length ? (
               <div className="ck-subcard">
                 <span className="ck-subhead">Quick editor work</span>
                 {quickActive.map(job => (
                   <div key={job.id} className="ck-status-line" role="status" aria-live="polite">
-                    {quickStatusLabel(job)} · {operationLabel(job.operation)} · {job.doc_id}
+                    {quickStatusLabel(job)} · {operationLabel(job.operation)} · {job.title || workdocTitle(titles, job.doc_id)}
                   </div>
                 ))}
               </div>
@@ -316,21 +318,21 @@ export function ActivityDrawer({
                 <RunDetails
                   run={currentRun}
                   entries={entries}
+                  titles={titles}
                   onRevealPath={onRevealPath}
                   defaultOpen
                 />
               </>
             )}
-          </div>
-        ) : null}
+        </div>
 
-        {tab === 'history' ? (
-          <div
-            id="ck-activity-panel-history"
-            className="ck-drawer-body"
-            role="tabpanel"
-            aria-labelledby="ck-activity-tab-history"
-          >
+        <div
+          id="ck-activity-panel-history"
+          className={`ck-drawer-body${tab === 'history' ? '' : ' ck-hidden'}`}
+          role="tabpanel"
+          aria-labelledby="ck-activity-tab-history"
+          hidden={tab !== 'history'}
+        >
             {!recentRuns?.length ? (
               <div className="ck-empty">No run history yet.</div>
             ) : (
@@ -378,19 +380,18 @@ export function ActivityDrawer({
                 {historyRun.fatal ? (
                   <div className="ck-alert" role="alert" data-kind="error">{historyRun.fatal}</div>
                 ) : null}
-                <RunDetails run={historyRun} entries={entries} onRevealPath={onRevealPath} />
+                <RunDetails run={historyRun} entries={entries} titles={titles} onRevealPath={onRevealPath} />
               </div>
             ) : null}
-          </div>
-        ) : null}
+        </div>
 
-        {tab === 'log' ? (
-          <div
-            id="ck-activity-panel-log"
-            className="ck-drawer-body"
-            role="tabpanel"
-            aria-labelledby="ck-activity-tab-log"
-          >
+        <div
+          id="ck-activity-panel-log"
+          className={`ck-drawer-body${tab === 'log' ? '' : ' ck-hidden'}`}
+          role="tabpanel"
+          aria-labelledby="ck-activity-tab-log"
+          hidden={tab !== 'log'}
+        >
             <div className="ck-row ck-row-between ck-row-wrap">
               <span className="ck-chip">{logs.length} / 500 lines</span>
               <button type="button" className="ck-btn" data-size="small" onClick={onClearLogs} disabled={!logs.length}>
@@ -410,8 +411,7 @@ export function ActivityDrawer({
                 ))
               )}
             </div>
-          </div>
-        ) : null}
+        </div>
       </aside>
     </div>
   )

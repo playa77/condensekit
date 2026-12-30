@@ -111,7 +111,7 @@ hermes plugins install playa77/condensekit --enable --force
 | Requirement | Notes |
 | --- | --- |
 | Hermes Desktop 2.6+ | Needs the desktop plugin SDK, plugin backend API mount and `@hermes/plugin-sdk` |
-| Local Hermes backend v1.1.0+ | Provides the Python plugin SDK, dashboard backend services, managed settings/secrets and `process_env`; v1 resolves folder paths on the gateway machine and remote gateways are not supported |
+| Local Hermes backend v1.1.0+ | Provides the Python plugin SDK, dashboard backend services and managed settings/secrets; delegated child environment is built from the serving profile home (`process_env` is used when available); v1 resolves folder paths on the gateway machine and remote gateways are not supported |
 | Linux x86_64 for the release installer | Ubuntu, Debian and compatible derivatives; glibc-based systems |
 | OpenAI-compatible model endpoint | Required for summaries, translation, proofreading and topic suggestions |
 | `hermes` CLI | Required only for intelligence analysis and deep research |
@@ -416,6 +416,7 @@ docs/releases/              release notes and verification records
 - [ADR 0001](docs/adr/0001-hermes-plugin-host.md): Hermes is the presentation and packaging host; no PySide window or standalone workbench executable.
 - [ADR 0002](docs/adr/0002-mixed-batch-and-quick-lane.md): persistent mixed task list, sequential worker and one separate quick lane.
 - [ADR 0003](docs/adr/0003-disk-backed-working-documents.md): working text as disk-backed immutable revision histories.
+- [ADR 0004](docs/adr/0004-hermes-sdk-services-and-workbench.md): Hermes SDK Plugin + dashboard backend, per-profile bound services, Hermes-managed settings/secrets, profile-scoped child environment, and the integrated Workbench UI.
 
 The desktop bundle is plain ESM using `jsx()`/`jsxs()` because Hermes loads disk plugins uncompiled. Runtime imports are limited to `@hermes/plugin-sdk`, `react` and `react/jsx-runtime`. Styles use Hermes theme variables, not literal colors. Timers, listeners and injected styles are owned by the plugin context so disable/hot-reload cleans them up.
 

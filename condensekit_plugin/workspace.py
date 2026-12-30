@@ -46,13 +46,13 @@ class WorkStore:
 
     def _dir(self, doc_id: str) -> Path:
         if not doc_id or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for ch in doc_id):
-            raise ValidationError("Invalid working document id")
+            raise ValidationError("Invalid working text id")
         return self.root / doc_id
 
     def _load(self, doc_id: str) -> dict:
         data = _read_json(self._dir(doc_id) / "doc.json", None)
         if data is None:
-            raise CondenseError(f"Unknown working document: {doc_id}")
+            raise CondenseError(f"Unknown working text: {doc_id}")
         return data
 
     def _save(self, data: dict) -> None:
@@ -215,7 +215,7 @@ class QuickManager:
             raise ValidationError("Translation target must be auto, en or de")
         current = self.store.get(doc_id, parent_rev)
         if not current["text"].strip():
-            raise ValidationError("The working document is empty")
+            raise ValidationError("The working text is empty")
         job = QuickJob(
             id="qk_" + uuid.uuid4().hex[:12],
             doc_id=doc_id,

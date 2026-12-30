@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -24,6 +25,7 @@ class ProviderSettings:
     api_key: str
     model_id: str
     timeout_sec: int = 300
+    host_complete: Callable[[str, str, float], str] | None = None
 
 
 def _cancellable_wait(seconds: float, cancel: threading.Event | None) -> None:
@@ -38,6 +40,8 @@ def _cancellable_wait(seconds: float, cancel: threading.Event | None) -> None:
 
 
 def _validate_provider(provider: ProviderSettings) -> None:
+    if provider.host_complete is not None:
+        return
     parsed = urlparse(provider.base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValidationError("Provider base URL must be an absolute http(s) URL")
@@ -61,14 +65,19 @@ class ChatClient:
         self.provider = provider
         self.cancel = cancel
         self.session_id = uuid.uuid4().hex
-        self._owns_client = client is None
-        self._client = client or httpx.Client(
-            timeout=httpx.Timeout(provider.timeout_sec, connect=min(30.0, provider.timeout_sec)),
-            follow_redirects=False,
-        )
+        self._host_complete = provider.host_complete
+        if self._host_complete is not None:
+            self._owns_client = False
+            self._client: httpx.Client | None = None
+        else:
+            self._owns_client = client is None
+            self._client = client or httpx.Client(
+                timeout=httpx.Timeout(provider.timeout_sec, connect=min(30.0, provider.timeout_sec)),
+                follow_redirects=False,
+            )
 
     def close(self) -> None:
-        if self._owns_client:
+        if self._owns_client and self._client is not None:
             self._client.close()
 
     def __enter__(self) -> ChatClient:
@@ -89,6 +98,7 @@ class ChatClient:
         return headers
 
     def _post(self, body: dict) -> httpx.Response:
+        assert self._client is not None
         url = self.provider.base_url.rstrip("/") + "/chat/completions"
         return self._client.post(url, headers=self._headers(), json=body)
 
@@ -98,6 +108,17 @@ class ChatClient:
 
     def complete(self, system: str, user: str) -> str:
         self._check_cancel()
+        if self._host_complete is not None:
+            try:
+                content = self._host_complete(system, user, float(self.provider.timeout_sec))
+            except Cancelled:
+                raise
+            except Exception as exc:
+                raise ModelError(str(exc) or "Hermes model request failed") from exc
+            self._check_cancel()
+            if not isinstance(content, str) or not content.strip():
+                raise ModelError("Hermes model returned empty content")
+            return content.strip()
         body = {
             "model": self.provider.model_id,
             "messages": [

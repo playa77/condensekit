@@ -434,7 +434,9 @@ export function Workbench({ ctx }) {
   const activeProviderId = settings?.active_provider || 'openrouter'
   const activeProfile = providers[activeProviderId] || {}
   const activeLabel = activeProfile.label || activeProviderId
-  const keyReady = Boolean(activeProfile.api_key_present)
+  const hostModel = settings?.host_model || null
+  const hostModelAvailable = Boolean(hostModel?.available)
+  const keyReady = Boolean(activeProfile.api_key_present || hostModelAvailable)
   const progress = runProgress(activeRun)
   const badge = activityBadgeLabel(activeRun, lastRun, textWork.active ? [{ status: 'running' }] : [])
   let stateText = 'Connecting…'
@@ -555,7 +557,8 @@ export function Workbench({ ctx }) {
         </div>
       ) : boot && !keyReady ? (
         <div className="ck-alert" data-kind="warn" role="status">
-          No API key is stored for {activeLabel}. <button type="button" className="ck-btn" data-size="small" onClick={() => setSettingsOpen(true)}>Open settings</button>
+          No API key is stored for {activeLabel} and no Hermes model provider is available.{' '}
+          <button type="button" className="ck-btn" data-size="small" onClick={() => setSettingsOpen(true)}>Open settings</button>
         </div>
       ) : null}
 

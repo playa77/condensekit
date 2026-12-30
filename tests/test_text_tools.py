@@ -179,3 +179,82 @@ def test_startup_leaves_legacy_workdocs_directory_untouched_and_out_of_bootstrap
     assert "workdocs" not in payload
     assert "quick_jobs" not in payload
     assert legacy_file.read_text() == '{"id":"wd_legacy"}\n'
+
+
+class _HostRoute:
+    provider = "custom"
+    model = "glm-5.3-flash"
+    url = "https://opencode.ai/zen/go/v1"
+
+
+class _HostModels:
+    def route(self):
+        return _HostRoute()
+
+
+class _HostLlm:
+    def __init__(self, reply="Hallo GroßWelt"):
+        self.reply = reply
+        self.calls = []
+
+    def complete(self, messages, **kwargs):
+        self.calls.append((messages, kwargs))
+        return self.reply
+
+
+def test_host_model_fallback_uses_hermes_provider_without_condensekit_key(tmp_path):
+    from tests.fakes import FakeDashboardServices, FakeServices
+
+    services = FakeServices(home=str(tmp_path / "profile"))
+    services.models = _HostModels()
+    services.llm = _HostLlm()
+    c = make_client(FakeDashboardServices(services))
+
+    boot = c.get("/api/plugins/condensekit/bootstrap").json()
+    settings = boot["settings"]
+    assert settings["active_provider"] == "openrouter"
+    assert settings["providers"]["openrouter"]["api_key_present"] is False
+    assert settings["host_model"] == {
+        "available": True,
+        "label": "OpenCode Go",
+        "provider": "custom",
+        "model": "glm-5.3-flash",
+    }
+    assert settings["using_host_model"] is True
+
+    created = c.post(
+        "/api/plugins/condensekit/text/transform",
+        json={"text": "hallo großWelt", "action": "properly"},
+    ).json()
+    job = wait_job(c, created["id"])
+    assert job["status"] == "completed", job
+    assert job["result"] == "Hallo GroßWelt"
+    assert len(services.llm.calls) == 1
+    messages, kwargs = services.llm.calls[0]
+    assert messages[0]["role"] == "system" and "proofreader" in messages[0]["content"]
+    assert messages[1]["role"] == "user" and "hallo großWelt" in messages[1]["content"]
+    assert kwargs["temperature"] == 0.2
+    assert kwargs["purpose"] == "condensekit"
+
+    services.llm.reply = "HALLO WELT"
+    created = c.post(
+        "/api/plugins/condensekit/text/transform",
+        json={"text": "Der Hund ist hier.", "action": "translate"},
+    ).json()
+    job = wait_job(c, created["id"])
+    assert job["status"] == "completed", job
+    assert job["result"] == "hallo welt"
+
+
+def test_explicit_provider_key_still_overrides_host_model(tmp_path):
+    from tests.fakes import FakeDashboardServices, FakeServices
+
+    services = FakeServices(home=str(tmp_path / "profile"))
+    services.models = _HostModels()
+    services.llm = _HostLlm()
+    c = make_client(FakeDashboardServices(services))
+    add_key(c, key="sk-explicit")
+    settings = c.get("/api/plugins/condensekit/settings").json()
+    assert settings["providers"]["openrouter"]["api_key_present"] is True
+    assert settings["host_model"]["available"] is True
+    assert settings["using_host_model"] is False

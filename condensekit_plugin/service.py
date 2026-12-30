@@ -103,18 +103,79 @@ class Service:
                 _logger.warning("Could not build Hermes child environment from profile_home: %s", exc)
         return fallback_child_env()
 
+    def _host_model_route(self) -> dict[str, str]:
+        models = getattr(self.services, "models", None)
+        if models is None:
+            return {}
+        try:
+            route = models.route()
+        except Exception as exc:
+            _logger.debug("Could not read Hermes main model route: %s", exc)
+            return {}
+        return {
+            "provider": str(getattr(route, "provider", "") or ""),
+            "model": str(getattr(route, "model", "") or ""),
+            "url": str(getattr(route, "url", "") or ""),
+        }
+
+    def _host_model_info(self) -> dict[str, Any]:
+        llm = getattr(self.services, "llm", None)
+        route = self._host_model_route() if llm is not None else {}
+        provider = route.get("provider", "")
+        model = route.get("model", "")
+        url = route.get("url", "").lower()
+        if "opencode.ai" in url or "opencode" in provider.lower():
+            label = "OpenCode Go"
+        elif provider.lower() == "custom":
+            label = "Custom model provider"
+        elif provider:
+            label = provider
+        else:
+            label = "Hermes model provider"
+        return {"available": llm is not None, "label": label, "provider": provider, "model": model}
+
+    def _host_complete_callable(self):
+        llm = getattr(self.services, "llm", None)
+        if llm is None:
+            return None
+
+        def complete(system: str, user: str, timeout: float) -> str:
+            return str(
+                llm.complete(
+                    [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    temperature=0.2,
+                    timeout=timeout,
+                    purpose="condensekit",
+                )
+            )
+
+        return complete
+
     def provider_settings(self, config: dict) -> ProviderSettings | None:
         provider_id = config["active_provider"]
         profile = config["providers"][provider_id]
-        if not profile.get("api_key"):
-            return None
-        return ProviderSettings(
-            provider_id=provider_id,
-            base_url=profile["base_url"],
-            api_key=profile["api_key"],
-            model_id=profile["model_id"],
-            timeout_sec=config["request_timeout_sec"],
-        )
+        if profile.get("api_key"):
+            return ProviderSettings(
+                provider_id=provider_id,
+                base_url=profile["base_url"],
+                api_key=profile["api_key"],
+                model_id=profile["model_id"],
+                timeout_sec=config["request_timeout_sec"],
+            )
+        host_complete = self._host_complete_callable()
+        if host_complete is not None:
+            return ProviderSettings(
+                provider_id="hermes",
+                base_url="",
+                api_key="",
+                model_id="hermes",
+                timeout_sec=config["request_timeout_sec"],
+                host_complete=host_complete,
+            )
+        return None
 
     def provider_snapshot(self) -> tuple[ProviderSettings, int]:
         self._require_config()
@@ -129,11 +190,19 @@ class Service:
         exa = config.pop("exa_api_key", "")
         config["exa_api_key_present"] = bool(exa)
         config["exa_api_key_masked"] = _mask(exa)
-        for profile in config["providers"].values():
+        active_profile = None
+        for pid, profile in config["providers"].items():
             key = profile.pop("api_key", "")
             profile["api_key_present"] = bool(key)
             profile["api_key_masked"] = _mask(key)
+            if pid == config["active_provider"]:
+                active_profile = profile
         config["model_id"] = config["providers"][config["active_provider"]]["model_id"]
+        host_model = self._host_model_info()
+        config["host_model"] = host_model
+        config["using_host_model"] = bool(
+            host_model["available"] and active_profile is not None and not active_profile["api_key_present"]
+        )
         config["config_error"] = self.config_error
         return config
 

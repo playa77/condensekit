@@ -61,7 +61,7 @@ After the command completes:
 1. Restart or reload the Hermes backend if Hermes asks.
 2. Open **Capabilities → Plugins**, rescan if needed, and enable **Condense**. A newly installed unified package's desktop half is opt-in.
 3. Click **Condense** in the left sidebar (classic shell) or global rail (redesigned shell), or run **⌘K → Condense: Open workbench**. The workbench opens at `/condensekit` in the workspace.
-4. Open **Settings** in the tab and enter the model provider key. Provider settings are separate from Hermes's conversational model settings.
+4. Open **Settings** if you want a CondenseKit-specific provider override. By default, model work uses Hermes's active model provider (for example OpenCode Go), so no duplicate key is required.
 
 The backend is mounted at `/api/plugins/condensekit/*`.
 
@@ -99,7 +99,7 @@ hermes plugins install playa77/condensekit --enable --force
 - **Length targets with verification.** Choose any combination of `5x`, `10x`, `20x` and a word target from 20 to 10,000. Length is measured on rendered visible words, not tokens or Markdown syntax. Bounded corrective retries retain the draft closest to the target.
 - **Large documents.** Input beyond 60% of the configured context window is split by paragraphs, then sentences, then hard character bounds. Section summaries are synthesized recursively, with a five-level reduce cap.
 - **Non-destructive outputs.** Existing summaries, captures and analysis copies are reused or skipped. New deliverables are published atomically and never replace existing files.
-- **Stateless Text tools.** A top-level **Text tools** tab transforms pasted text in place with **English<-->German** and **Properly**. Jobs run in memory through the same provider configuration, support cancellation, and keep nothing on disk.
+- **Stateless Text tools.** A top-level **Text tools** tab transforms pasted text in place with **English<-->German** and **Properly**. Jobs run in memory through Hermes's active model provider (or a configured CondenseKit provider override), support cancellation, and keep nothing on disk.
 - **Translation and proofreading.** Text tools translate between English and German—primarily German to English, primarily English to German, and any other or mixed language to English with a fully lowercase result—and proofread in the text's own language while preserving meaning and casing. File and web tasks create new deliverable files.
 - **Hermes-delegated analysis and research.** Each delegated step launches one headless `hermes` child using installed skills, full tools and a 200-turn cap under your normal Hermes approval policy. Success requires the expected report on disk.
 - **Private defaults.** Keys are stored in Hermes profile secret storage, shown only as masked presence and redacted from logs; files are written with private permissions; archives are parsed in memory under size limits.
@@ -263,6 +263,8 @@ Nothing research-related starts before the user clicks **Run N tasks**. **Sugges
 
 Open **Settings** in the workbench or **Settings → Plugins → CondenseKit**. Non-secret configuration is stored in Hermes plugin settings and provider/Exa keys are stored as declared secrets in the active Hermes profile ($HERMES_HOME/.env). Keys are write-only: responses return only masked presence, there is no reveal action, and values are redacted from logs. A Settings save merges edited fields and preserves unrelated values such as last URLs and folder selections. Validation failures keep the dialog open and the previous valid configuration intact.
 
+By default, model requests use Hermes's active model provider through the Hermes plugin LLM service (for example OpenCode Go configured with `OPENCODE_GO_API_KEY` in the Hermes profile). No separate CondenseKit provider key is required. The CondenseKit provider profiles below are optional overrides: when the selected provider has a stored override key, it is used; otherwise model work falls back to the active Hermes model provider. The workbench shows which route is in use and does not warn about an unrelated provider key.
+
 On first load, if Hermes plugin settings have no CondenseKit configuration and a legacy `~/.config/condensekit/config.json` exists, CondenseKit validates and migrates it once into Hermes settings and secrets, then removes the legacy file so keys do not remain in plain JSON.
 
 | Setting | Default | Validation |
@@ -279,9 +281,11 @@ On first load, if Hermes plugin settings have no CondenseKit configuration and a
 | Exa API key | empty | Optional; stored in Hermes secrets; write-only, masked and redacted |
 | Hermes CLI command | `hermes` | Non-empty executable path or command with arguments |
 
-Each provider profile keeps its own label, base URL, API key and model identifier. Model identifiers are not shared between gateways. Configuration schema version 1 data migrates on load, including a legacy single ratio/model and known stale OpenCode Go URLs.
+Each provider profile keeps its own label, base URL, API key and model identifier and acts as an optional CondenseKit override. Model identifiers are not shared between gateways. Configuration schema version 1 data migrates on load, including a legacy single ratio/model and known stale OpenCode Go URLs.
 
-Model requests use `POST {base_url}/chat/completions`, bearer authorization, JSON content, `User-Agent: condensekit/1.0`, temperature `0.2` and `reasoning_effort: "low"`. OpenCode Go requests carry a session header that is stable within a run and fresh for each new run.
+When a CondenseKit override key is stored, model requests use `POST {base_url}/chat/completions` directly with that profile. Otherwise requests run through Hermes's host-managed LLM service and its active model provider.
+
+Override model requests use `POST {base_url}/chat/completions`, bearer authorization, JSON content, `User-Agent: condensekit/1.0`, temperature `0.2` and `reasoning_effort: "low"`. OpenCode Go override requests carry a session header that is stable within a run and fresh for each new run.
 
 Retry policy:
 
@@ -341,8 +345,9 @@ This release targets a local backend. On a remote Hermes gateway, a path chosen 
 | Backend routes return 404 | The agent half is not enabled for the selected agent, routes mounted before installation, or the backend has not restarted. |
 | No `hermes` command found | Add Hermes's CLI to PATH or enable CondenseKit through Hermes itself. Model features work without it; analysis and research do not. |
 | Analysis/research says report missing or approval denied | The child exited without writing the required report, or your normal Hermes approval policy denied a tool call. Check the installed skill, configure Hermes approvals or the command/tool allowlist, and inspect the named Hermes session. |
-| Model calls fail with 401/403 | Check the active provider key. Authentication failures halt the whole run and are not retried. |
-| Text tools shows an error | The error explains the cause inline and the text box is left unchanged. Check the active provider key and Settings, then try again. |
+| Model calls fail with 401/403 | Check Hermes's active model provider credentials, or a stored CondenseKit override key in Settings. Authentication failures halt the whole run and are not retried. |
+| Text tools shows an error | The error explains the cause inline and the text box is left unchanged. Check Hermes's active model provider (or a CondenseKit override key) and Settings, then try again. |
+| Text tools says its backend is not loaded / Not Found | The running Hermes gateway still has an older plugin backend loaded. Restart it with `hermes gateway restart`, then reopen/reload Hermes Desktop. |
 | Text tools content disappeared after reload or restart | Text tools keeps the box content in memory only; reloading the desktop half or restarting the backend clears it. |
 | Desktop plugin import error after editing | Rebuild `desktop/plugin.js` with `npm --prefix scripts run build` and use a clean packaged tree. Only SDK and React imports are allowed. |
 | Need a fresh configuration | Use the explicit reset in the workbench after reading the corrupt-configuration warning. This discards stored keys in the active Hermes profile. |
@@ -415,6 +420,7 @@ docs/releases/              release notes and verification records
 - [ADR 0003](docs/adr/0003-disk-backed-working-documents.md): disk-backed working documents; superseded by ADR 0005.
 - [ADR 0004](docs/adr/0004-hermes-sdk-services-and-workbench.md): Hermes SDK Plugin + dashboard backend, per-profile bound services, Hermes-managed settings/secrets, profile-scoped child environment, and the integrated Workbench UI; amended by ADR 0005 for the Workbench and Text tools tabs.
 - [ADR 0005](docs/adr/0005-remove-editor-and-stateless-text-tools.md): removal of the Editor and working-document system, stateless Text tools, shared task options in all add dialogs and a single add-action toolbar.
+- [ADR 0006](docs/adr/0006-host-model-provider-fallback.md): use Hermes's active model provider through the plugin LLM service by default, with CondenseKit provider keys as optional overrides.
 
 The desktop bundle is plain ESM using `jsx()`/`jsxs()` because Hermes loads disk plugins uncompiled. Runtime imports are limited to `@hermes/plugin-sdk`, `react` and `react/jsx-runtime`. Styles use Hermes theme variables, not literal colors. Timers, listeners and injected styles are owned by the plugin context so disable/hot-reload cleans them up.
 

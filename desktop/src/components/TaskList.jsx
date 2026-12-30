@@ -10,6 +10,8 @@ export function TaskList({
   lastRun,
   runRunning,
   runBusy,
+  clearPrompt,
+  clearBusy,
   parallelLlm,
   onParallelLlmChange,
   onToggleSelect,
@@ -20,6 +22,9 @@ export function TaskList({
   onRemove,
   onRemoveSelected,
   onBulkDestination,
+  onClearQueue,
+  onConfirmClearQueue,
+  onCancelClearQueue,
   onRun,
   onCancelRun,
   onRetryFailed,
@@ -84,7 +89,19 @@ export function TaskList({
             >
               Cancel current run
             </button>
-          ) : (
+          ) : null}
+          <button
+            type="button"
+            className="ck-btn"
+            data-variant="danger-quiet"
+            onClick={onClearQueue}
+            disabled={!entries.length || runBusy || clearBusy || Boolean(clearPrompt)}
+            aria-expanded={Boolean(clearPrompt)}
+            aria-controls={clearPrompt ? 'ck-clear-confirm' : undefined}
+          >
+            {clearBusy ? 'Clearing…' : 'Clear queue'}
+          </button>
+          {runRunning ? null : (
             <button
               type="button"
               className="ck-btn"
@@ -97,6 +114,41 @@ export function TaskList({
           )}
         </div>
       </div>
+
+      {clearPrompt ? (
+        <div id="ck-clear-confirm" className="ck-confirm-bar" role="alert">
+          <div className="ck-confirm-copy">
+            <strong className="ck-confirm-title">Clear queue with failed items?</strong>
+            <p className="ck-confirm-detail">
+              The queue has {clearPrompt.failedJobs} failed item{clearPrompt.failedJobs === 1 ? '' : 's'} in{' '}
+              {clearPrompt.failedTasks} task{clearPrompt.failedTasks === 1 ? '' : 's'}. Clearing removes all{' '}
+              {entries.length} task{entries.length === 1 ? '' : 's'}; run history stays in Activity and saved
+              outputs stay on disk.
+            </p>
+          </div>
+          <div className="ck-confirm-actions">
+            <button
+              type="button"
+              className="ck-btn"
+              data-size="small"
+              onClick={onCancelClearQueue}
+              disabled={clearBusy}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="ck-btn"
+              data-size="small"
+              data-variant="danger"
+              onClick={onConfirmClearQueue}
+              disabled={clearBusy}
+            >
+              {clearBusy ? 'Clearing…' : 'Confirm clear queue'}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {runRunning ? (
         <div className="ck-run-strip" aria-live="polite">

@@ -746,6 +746,18 @@ function taskStatusFromRun(entry, run) {
     progress: { done, processed, total: counts.total, percent: counts.total ? Math.round(processed / counts.total * 100) : 0 }
   };
 }
+function queueClearConfirmation(entries, run) {
+  let failedJobs = 0;
+  let failedTasks = 0;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const failed = taskStatusFromRun(entry, run).failedCount;
+    if (failed > 0) {
+      failedTasks += 1;
+      failedJobs += failed;
+    }
+  }
+  return { needsConfirmation: failedJobs > 0, failedJobs, failedTasks };
+}
 function runProgress(run) {
   const items = Array.isArray(run?.items) ? run.items : [];
   const counts = run?.counts || {};
@@ -2726,6 +2738,8 @@ function TaskList({
   lastRun,
   runRunning,
   runBusy,
+  clearPrompt,
+  clearBusy,
   parallelLlm,
   onParallelLlmChange,
   onToggleSelect,
@@ -2736,6 +2750,9 @@ function TaskList({
   onRemove,
   onRemoveSelected,
   onBulkDestination,
+  onClearQueue,
+  onConfirmClearQueue,
+  onCancelClearQueue,
   onRun,
   onCancelRun,
   onRetryFailed,
@@ -2808,7 +2825,21 @@ function TaskList({
             disabled: runBusy,
             children: "Cancel current run"
           }
-        ) : /* @__PURE__ */ jsx8(
+        ) : null,
+        /* @__PURE__ */ jsx8(
+          "button",
+          {
+            type: "button",
+            className: "ck-btn",
+            "data-variant": "danger-quiet",
+            onClick: onClearQueue,
+            disabled: !entries.length || runBusy || clearBusy || Boolean(clearPrompt),
+            "aria-expanded": Boolean(clearPrompt),
+            "aria-controls": clearPrompt ? "ck-clear-confirm" : void 0,
+            children: clearBusy ? "Clearing…" : "Clear queue"
+          }
+        ),
+        runRunning ? null : /* @__PURE__ */ jsx8(
           "button",
           {
             type: "button",
@@ -2821,6 +2852,53 @@ function TaskList({
         )
       ] })
     ] }),
+    clearPrompt ? /* @__PURE__ */ jsxs8("div", { id: "ck-clear-confirm", className: "ck-confirm-bar", role: "alert", children: [
+      /* @__PURE__ */ jsxs8("div", { className: "ck-confirm-copy", children: [
+        /* @__PURE__ */ jsx8("strong", { className: "ck-confirm-title", children: "Clear queue with failed items?" }),
+        /* @__PURE__ */ jsxs8("p", { className: "ck-confirm-detail", children: [
+          "The queue has ",
+          clearPrompt.failedJobs,
+          " failed item",
+          clearPrompt.failedJobs === 1 ? "" : "s",
+          " in",
+          " ",
+          clearPrompt.failedTasks,
+          " task",
+          clearPrompt.failedTasks === 1 ? "" : "s",
+          ". Clearing removes all",
+          " ",
+          entries.length,
+          " task",
+          entries.length === 1 ? "" : "s",
+          "; run history stays in Activity and saved outputs stay on disk."
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxs8("div", { className: "ck-confirm-actions", children: [
+        /* @__PURE__ */ jsx8(
+          "button",
+          {
+            type: "button",
+            className: "ck-btn",
+            "data-size": "small",
+            onClick: onCancelClearQueue,
+            disabled: clearBusy,
+            children: "Cancel"
+          }
+        ),
+        /* @__PURE__ */ jsx8(
+          "button",
+          {
+            type: "button",
+            className: "ck-btn",
+            "data-size": "small",
+            "data-variant": "danger",
+            onClick: onConfirmClearQueue,
+            disabled: clearBusy,
+            children: clearBusy ? "Clearing…" : "Confirm clear queue"
+          }
+        )
+      ] })
+    ] }) : null,
     runRunning ? /* @__PURE__ */ jsxs8("div", { className: "ck-run-strip", "aria-live": "polite", children: [
       /* @__PURE__ */ jsxs8("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
         /* @__PURE__ */ jsxs8("span", { children: [
@@ -3099,6 +3177,8 @@ function Workbench({ ctx }) {
   const [actionStatus, setActionStatus] = useState7("");
   const [settingsOpen, setSettingsOpen] = useState7(false);
   const [runBusy, setRunBusy] = useState7(false);
+  const [clearBusy, setClearBusy] = useState7(false);
+  const [clearPrompt, setClearPrompt] = useState7(null);
   const [textWork, setTextWork] = useState7({ active: false, label: "" });
   const [resetArmed, setResetArmed] = useState7(false);
   const [selectedIds, setSelectedIds] = useState7(() => /* @__PURE__ */ new Set());
@@ -3186,6 +3266,7 @@ function Workbench({ ctx }) {
   }, [ctx, refreshBootstrap]);
   const activeRun = boot?.active_run || null;
   const lastRun = boot?.last_run || null;
+  const latestRun = activeRun || lastRun;
   const runRunning = Boolean(activeRun && activeRun.status === "running");
   const fastPolling = runRunning || textWork.active;
   const pollMs = fastPolling ? 1500 : 4e3;
@@ -3204,6 +3285,7 @@ function Workbench({ ctx }) {
       const next = new Set([...prev].filter((id) => ids.has(id)));
       return next.size === prev.size ? prev : next;
     });
+    if (!entries.length) setClearPrompt(null);
   }, [entries]);
   const persistSetting = useCallback2(
     (patch) => {
@@ -3393,6 +3475,34 @@ function Workbench({ ctx }) {
       );
       setActionError(errorMessage(err));
     }
+  }
+  async function performClearQueue() {
+    if (clearBusy) return;
+    setClearPrompt(null);
+    setClearBusy(true);
+    setActionError("");
+    setActionStatus("");
+    try {
+      const result = await api.clearBatch();
+      if (result?.batch) updateBatch(result.batch);
+      setSelectedIds(/* @__PURE__ */ new Set());
+      setActionStatus("Queue cleared.");
+    } catch (err) {
+      setActionError(errorMessage(err));
+      void refreshBootstrap();
+    } finally {
+      setClearBusy(false);
+    }
+  }
+  function requestClearQueue() {
+    if (!entries.length || clearBusy) return;
+    const summary = queueClearConfirmation(entries, latestRun);
+    setActionError("");
+    if (summary.needsConfirmation) {
+      setClearPrompt(summary);
+      return;
+    }
+    void performClearQueue();
   }
   async function runBatch() {
     if (runBusy) return;
@@ -3623,6 +3733,8 @@ function Workbench({ ctx }) {
                   lastRun,
                   runRunning,
                   runBusy,
+                  clearPrompt,
+                  clearBusy,
                   parallelLlm: Boolean(settings?.parallel_llm),
                   onParallelLlmChange: (checked) => void changeParallelLlm(checked),
                   onToggleSelect: toggleSelect,
@@ -3633,6 +3745,9 @@ function Workbench({ ctx }) {
                   onRemove: (id) => void removeEntry(id),
                   onRemoveSelected: () => void removeSelected(),
                   onBulkDestination: () => void bulkSetDestinationPrompt(),
+                  onClearQueue: requestClearQueue,
+                  onConfirmClearQueue: () => void performClearQueue(),
+                  onCancelClearQueue: () => setClearPrompt(null),
                   onRun: () => void runBatch(),
                   onCancelRun: () => void cancelRun(),
                   onRetryFailed: (id) => void retryFailed(id),
@@ -3785,6 +3900,8 @@ var CSS = `
 .ck-btn:disabled{opacity:.48;cursor:not-allowed}
 .ck-btn[data-variant="primary"]{background:var(--ui-bg-primary,var(--ck-accent));border-color:var(--ck-accent);color:var(--ui-text-primary)}
 .ck-btn[data-variant="danger"]{color:var(--ck-danger);border-color:var(--ck-danger)}
+.ck-btn[data-variant="danger-quiet"]{background:none;border-color:transparent;color:var(--ck-danger)}
+.ck-btn[data-variant="danger-quiet"]:hover:not(:disabled){background:var(--ck-hover);border-color:var(--ck-danger)}
 .ck-btn[data-variant="ghost"]{background:none;border-color:var(--ck-border);color:var(--ck-text-2)}
 .ck-btn[data-size="small"]{min-height:24px;padding:2px 7px;font-size:11px}
 .ck-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;
@@ -3808,6 +3925,13 @@ var CSS = `
 .ck-alert[data-kind="warn"]{border-color:var(--ck-warning);color:var(--ck-warning)}
 .ck-alert[data-kind="ok"]{border-color:var(--ck-success);color:var(--ck-success)}
 .ck-alert p{margin:0}
+.ck-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  border:1px solid var(--ck-border);border-left:3px solid var(--ck-warning);border-radius:8px;
+  background:var(--ck-panel-2);padding:8px 10px}
+.ck-confirm-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 260px}
+.ck-confirm-title{font-size:12px;font-weight:600;color:var(--ck-text)}
+.ck-confirm-detail{margin:0;font-size:12px;color:var(--ck-text-2);overflow-wrap:anywhere}
+.ck-confirm-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
 .ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}

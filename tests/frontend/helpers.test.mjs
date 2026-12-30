@@ -28,6 +28,7 @@ import {
   parseUrlList,
   parseWordTarget,
   parseYouTubeList,
+  queueClearConfirmation,
   quickStatusLabel,
   resolvedDestinationLabel,
   runProgress,
@@ -408,6 +409,37 @@ test('task status groups multi-step items and folder child counts', () => {
   })
   assert.equal(waiting.status, 'waiting')
   assert.equal(waiting.label, 'Waiting')
+})
+
+test('clear queue asks for confirmation only when queued tasks have failed jobs', () => {
+  const entries = [
+    { id: 'e1', operation: 'summarize', sources: [{ kind: 'file', path: '/tmp/a.md' }] },
+    { id: 'e2', operation: 'translate', sources: [{ kind: 'file', path: '/tmp/b.md' }] }
+  ]
+  assert.deepEqual(queueClearConfirmation(entries, null), {
+    needsConfirmation: false,
+    failedJobs: 0,
+    failedTasks: 0
+  })
+  assert.equal(queueClearConfirmation(entries, {
+    items: [
+      { entry_id: 'e1', status: 'ok' },
+      { entry_id: 'e2', status: 'skipped' }
+    ]
+  }).needsConfirmation, false)
+
+  const failed = queueClearConfirmation(entries, {
+    items: [
+      { entry_id: 'e1', status: 'error' },
+      { entry_id: 'e1', status: 'error' },
+      { entry_id: 'e2', status: 'ok' },
+      { entry_id: 'removed', status: 'error' }
+    ]
+  })
+  assert.deepEqual(failed, { needsConfirmation: true, failedJobs: 2, failedTasks: 1 })
+  assert.deepEqual(queueClearConfirmation([entries[0]], {
+    items: [{ entry_id: 'e2', status: 'error' }]
+  }), { needsConfirmation: false, failedJobs: 0, failedTasks: 0 })
 })
 
 test('run summaries, grouping and quick labels are plain and consistent', () => {

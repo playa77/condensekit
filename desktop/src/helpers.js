@@ -837,6 +837,19 @@ export function taskStatusFromRun(entry, run) {
   }
 }
 
+export function queueClearConfirmation(entries, run) {
+  let failedJobs = 0
+  let failedTasks = 0
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const failed = taskStatusFromRun(entry, run).failedCount
+    if (failed > 0) {
+      failedTasks += 1
+      failedJobs += failed
+    }
+  }
+  return { needsConfirmation: failedJobs > 0, failedJobs, failedTasks }
+}
+
 export function runProgress(run) {
   const items = Array.isArray(run?.items) ? run.items : []
   const counts = run?.counts || {}

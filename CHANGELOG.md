@@ -3,6 +3,14 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+### Added
+
+- **Clear queue** action in the Workbench task panel. It clears the batch queue immediately when
+  queued tasks have no failed jobs, and otherwise warns about the failed jobs and requires explicit
+  confirmation while preserving run history and saved outputs.
+
 ## [1.0.0-rc.6] — 2026-12-30
 
 Global YouTube and same-domain web retrieval pacing plus opt-in bounded parallel LLM batch processing.

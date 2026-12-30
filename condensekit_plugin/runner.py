@@ -270,7 +270,7 @@ class BatchRunner:
                 cancel.set()
             run = self._runs.get(run_id) or self.store.load_run(run_id)
             if run is None:
-                raise CondenseError("Unknown batch run")
+                raise CondenseError("Unknown run")
             run["cancelled"] = True
             return self._public(run)
 

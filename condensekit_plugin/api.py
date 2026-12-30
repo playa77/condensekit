@@ -101,7 +101,7 @@ def build_router(dashboard_services: Any) -> APIRouter:
         def action():
             run = service().runner.run(run_id)
             if run is None:
-                raise CondenseError("Unknown batch run")
+                raise CondenseError("Unknown run")
             return run
         return _call(action)
 

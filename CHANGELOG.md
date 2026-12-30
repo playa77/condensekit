@@ -3,6 +3,16 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+### Fixed
+
+- CondenseKit model work now uses Hermes's active model provider (for example OpenCode Go) through the
+  Hermes plugin LLM service by default, instead of requiring an unrelated OpenRouter or CondenseKit
+  provider key. Explicit CondenseKit provider keys remain optional overrides.
+- Text tools errors now identify the failure clearly and explain how to recover when an older
+  gateway backend does not expose the Text tools routes.
+
 ## [1.0.0-rc.5] — 2026-12-30
 
 UX corrections removing the Editor and working-document system, restoring stateless Text tools, completing all add dialogs and keeping one add-action region.

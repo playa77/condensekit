@@ -895,6 +895,8 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
   const [saving, setSaving] = useState(false);
   const generated = useRef2(false);
   const trapRef = useFocusTrap(dialog, onClose);
+  const hostModel = initialSettings?.host_model || null;
+  const hostModelAvailable = Boolean(hostModel?.available);
   useEffect2(() => {
     if (!initialSettings) return;
     if (!generated.current) {
@@ -936,6 +938,14 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
     error ? /* @__PURE__ */ jsx("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: error }) : null,
     status ? /* @__PURE__ */ jsx("div", { className: "ck-alert", role: "status", "data-kind": "ok", children: status }) : null,
     /* @__PURE__ */ jsx("p", { className: "ck-muted", children: "Settings are stored in Hermes plugin settings. Provider and Exa keys are write-only and stored in the active Hermes profile's secret storage." }),
+    hostModelAvailable ? /* @__PURE__ */ jsxs("div", { className: "ck-alert", "data-kind": initialSettings?.using_host_model ? "ok" : void 0, role: "status", children: [
+      /* @__PURE__ */ jsx("strong", { children: initialSettings?.using_host_model ? "Using Hermes model provider" : "Hermes model provider available" }),
+      /* @__PURE__ */ jsxs("span", { children: [
+        hostModel.label,
+        hostModel.model ? ` · ${hostModel.model}` : "",
+        ". Model work uses this provider unless a CondenseKit provider override key is stored below."
+      ] })
+    ] }) : null,
     /* @__PURE__ */ jsxs("div", { className: "ck-settings-grid", children: [
       /* @__PURE__ */ jsxs("div", { className: "ck-field ck-settings-wide", children: [
         /* @__PURE__ */ jsx("label", { htmlFor: `${idPrefix}-active-provider`, children: "Active provider" }),
@@ -953,17 +963,20 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
               ")"
             ] }, id))
           }
-        )
+        ),
+        /* @__PURE__ */ jsx("span", { className: "ck-field-hint", children: hostModelAvailable ? "Used only when that provider has an override key; otherwise Hermes’ active model provider is used." : "Select the provider whose stored key CondenseKit should use." })
       ] }),
       PROVIDER_IDS.map((id) => {
         const profile = draft.providers[id];
         const active = draft.active_provider === id;
         const keyStatusId = `${idPrefix}-${id}-key-status`;
+        const roleLabel = hostModelAvailable ? active && profile.api_key_present ? "· active override" : active ? "· selected override" : "· optional override" : active ? "· active" : "· inactive";
+        const missingKeyHint = hostModelAvailable ? "No override key stored. Hermes model provider is used instead." : "No key stored for this provider.";
         return /* @__PURE__ */ jsxs("fieldset", { className: "ck-provider-card", children: [
           /* @__PURE__ */ jsxs("legend", { children: [
             profile.label || id,
             " ",
-            active ? "· active" : "· inactive"
+            roleLabel
           ] }),
           /* @__PURE__ */ jsxs("div", { className: "ck-field", children: [
             /* @__PURE__ */ jsx("label", { htmlFor: `${idPrefix}-${id}-label`, children: "Label" }),
@@ -1018,7 +1031,7 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
                 autoComplete: "new-password",
                 spellCheck: false,
                 value: profile.api_key,
-                placeholder: profile.api_key_present ? profile.api_key_masked || "Stored key" : "No key stored",
+                placeholder: profile.api_key_present ? profile.api_key_masked || "Stored key" : hostModelAvailable ? "Optional override key" : "No key stored",
                 onChange: (event) => updateProvider(id, {
                   api_key: event.target.value,
                   clear_api_key: event.target.value ? false : profile.clear_api_key
@@ -1026,7 +1039,7 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
                 "aria-describedby": keyStatusId
               }
             ),
-            /* @__PURE__ */ jsx("span", { id: keyStatusId, className: "ck-field-hint", children: profile.clear_api_key ? "Stored key will be cleared on save." : profile.api_key_present ? `Stored: ${profile.api_key_masked || "present"}` : "No key stored for this provider." })
+            /* @__PURE__ */ jsx("span", { id: keyStatusId, className: "ck-field-hint", children: profile.clear_api_key ? "Stored key will be cleared on save." : profile.api_key_present ? `Stored: ${profile.api_key_masked || "present"}` : missingKeyHint })
           ] }),
           /* @__PURE__ */ jsx("div", { className: "ck-row ck-row-wrap", children: /* @__PURE__ */ jsxs("label", { className: "ck-check-row", children: [
             /* @__PURE__ */ jsx(
@@ -2879,6 +2892,16 @@ var ACTIONS = {
     done: "Proofreading finished in place. Nothing was saved."
   }
 };
+function textOperationError(err, fallback) {
+  if (err && err.status === 404) {
+    return "The Text tools backend is not loaded. Restart Hermes and try again.";
+  }
+  return errorMessage(err) || fallback;
+}
+function unchangedError(reason) {
+  const text = String(reason || "The operation failed.");
+  return text.endsWith(".") ? `${text} Your text was not changed.` : `${text}. Your text was not changed.`;
+}
 function TextToolsView({ ctx, api, onStatusChange }) {
   const [text, setText] = useState6("");
   const [error, setError] = useState6("");
@@ -2921,15 +2944,17 @@ function TextToolsView({ ctx, api, onStatusChange }) {
           setStatus("Cancelled. Your text was not changed.");
           setJob(null);
         } else if (next.status === "error") {
-          const reason = next.error || "The operation failed.";
-          setError(reason.endsWith(".") ? `${reason} Your text was not changed.` : `${reason}. Your text was not changed.`);
+          setError(unchangedError(next.error || "The operation failed."));
           setStatus("");
           setJob(null);
         } else {
           setJob(next);
         }
       } catch (err) {
-        if (!stopped) setError(errorMessage(err));
+        if (!stopped) {
+          setError(unchangedError(textOperationError(err, "Could not check the text operation.")));
+          if (err && err.status === 404) setJob(null);
+        }
       } finally {
         pollBusyRef.current = false;
       }
@@ -2955,7 +2980,7 @@ function TextToolsView({ ctx, api, onStatusChange }) {
       const created = await api.startTextTransform(text, action);
       setJob(created);
     } catch (err) {
-      setError(errorMessage(err) || "Could not start the text operation.");
+      setError(unchangedError(textOperationError(err, "Could not start the text operation.")));
     } finally {
       setStartingAction("");
     }
@@ -2974,7 +2999,7 @@ function TextToolsView({ ctx, api, onStatusChange }) {
         if (next) setJob(next);
       }
     } catch (err) {
-      setError(errorMessage(err) || "Could not cancel the text operation.");
+      setError(textOperationError(err, "Could not cancel the text operation."));
     } finally {
       setCancelling(false);
     }
@@ -2984,7 +3009,10 @@ function TextToolsView({ ctx, api, onStatusChange }) {
       /* @__PURE__ */ jsx9("h2", { id: "ck-text-tools-title", className: "ck-section-title", children: "Text tools" }),
       /* @__PURE__ */ jsx9("p", { className: "ck-muted", children: "Paste or type text, transform it, and replace it in place. Nothing is saved, no task is created, and no file is written." })
     ] }),
-    error ? /* @__PURE__ */ jsx9("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: error }) : null,
+    error ? /* @__PURE__ */ jsxs9("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: [
+      /* @__PURE__ */ jsx9("strong", { children: "Text tools error" }),
+      /* @__PURE__ */ jsx9("span", { children: error })
+    ] }) : null,
     /* @__PURE__ */ jsxs9("div", { className: "ck-field", children: [
       /* @__PURE__ */ jsx9("label", { htmlFor: "ck-text-tools-input", children: "Text" }),
       /* @__PURE__ */ jsx9(
@@ -3408,7 +3436,9 @@ function Workbench({ ctx }) {
   const activeProviderId = settings?.active_provider || "openrouter";
   const activeProfile = providers[activeProviderId] || {};
   const activeLabel = activeProfile.label || activeProviderId;
-  const keyReady = Boolean(activeProfile.api_key_present);
+  const hostModel = settings?.host_model || null;
+  const hostModelAvailable = Boolean(hostModel?.available);
+  const keyReady = Boolean(activeProfile.api_key_present || hostModelAvailable);
   const progress = runProgress(activeRun);
   const badge = activityBadgeLabel(activeRun, lastRun, textWork.active ? [{ status: "running" }] : []);
   let stateText = "Connecting…";
@@ -3518,7 +3548,8 @@ function Workbench({ ctx }) {
     ] }) : boot && !keyReady ? /* @__PURE__ */ jsxs10("div", { className: "ck-alert", "data-kind": "warn", role: "status", children: [
       "No API key is stored for ",
       activeLabel,
-      ". ",
+      " and no Hermes model provider is available.",
+      " ",
       /* @__PURE__ */ jsx10("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => setSettingsOpen(true), children: "Open settings" })
     ] }) : null,
     !boot ? /* @__PURE__ */ jsx10("div", { className: "ck-empty", children: connError ? "Could not load the CondenseKit backend." : "Loading CondenseKit…" }) : /* @__PURE__ */ jsxs10(Fragment3, { children: [

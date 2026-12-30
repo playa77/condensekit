@@ -16,6 +16,8 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
   const [saving, setSaving] = useState(false)
   const generated = useRef(false)
   const trapRef = useFocusTrap(dialog, onClose)
+  const hostModel = initialSettings?.host_model || null
+  const hostModelAvailable = Boolean(hostModel?.available)
 
   useEffect(() => {
     if (!initialSettings) return
@@ -79,6 +81,18 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
         Settings are stored in Hermes plugin settings. Provider and Exa keys are write-only and stored in
         the active Hermes profile's secret storage.
       </p>
+      {hostModelAvailable ? (
+        <div className="ck-alert" data-kind={initialSettings?.using_host_model ? 'ok' : undefined} role="status">
+          <strong>
+            {initialSettings?.using_host_model ? 'Using Hermes model provider' : 'Hermes model provider available'}
+          </strong>
+          <span>
+            {hostModel.label}
+            {hostModel.model ? ` · ${hostModel.model}` : ''}. Model work uses this provider unless a CondenseKit
+            provider override key is stored below.
+          </span>
+        </div>
+      ) : null}
       <div className="ck-settings-grid">
         <div className="ck-field ck-settings-wide">
           <label htmlFor={`${idPrefix}-active-provider`}>Active provider</label>
@@ -94,16 +108,33 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               </option>
             ))}
           </select>
+          <span className="ck-field-hint">
+            {hostModelAvailable
+              ? 'Used only when that provider has an override key; otherwise Hermes’ active model provider is used.'
+              : 'Select the provider whose stored key CondenseKit should use.'}
+          </span>
         </div>
 
         {PROVIDER_IDS.map(id => {
           const profile = draft.providers[id]
           const active = draft.active_provider === id
           const keyStatusId = `${idPrefix}-${id}-key-status`
+          const roleLabel = hostModelAvailable
+            ? active && profile.api_key_present
+              ? '· active override'
+              : active
+                ? '· selected override'
+                : '· optional override'
+            : active
+              ? '· active'
+              : '· inactive'
+          const missingKeyHint = hostModelAvailable
+            ? 'No override key stored. Hermes model provider is used instead.'
+            : 'No key stored for this provider.'
           return (
             <fieldset key={id} className="ck-provider-card">
               <legend>
-                {profile.label || id} {active ? '· active' : '· inactive'}
+                {profile.label || id} {roleLabel}
               </legend>
               <div className="ck-field">
                 <label htmlFor={`${idPrefix}-${id}-label`}>Label</label>
@@ -149,7 +180,13 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                   autoComplete="new-password"
                   spellCheck={false}
                   value={profile.api_key}
-                  placeholder={profile.api_key_present ? profile.api_key_masked || 'Stored key' : 'No key stored'}
+                  placeholder={
+                    profile.api_key_present
+                      ? profile.api_key_masked || 'Stored key'
+                      : hostModelAvailable
+                        ? 'Optional override key'
+                        : 'No key stored'
+                  }
                   onChange={event =>
                     updateProvider(id, {
                       api_key: event.target.value,
@@ -163,7 +200,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                     ? 'Stored key will be cleared on save.'
                     : profile.api_key_present
                       ? `Stored: ${profile.api_key_masked || 'present'}`
-                      : 'No key stored for this provider.'}
+                      : missingKeyHint}
                 </span>
               </div>
               <div className="ck-row ck-row-wrap">

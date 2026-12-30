@@ -122,3 +122,28 @@ def test_timeout_retries_twice_then_succeeds(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         assert ChatClient(provider(), client=http).complete("s", "u") == "up"
     assert len(calls) == 3
+
+
+def test_chat_client_supports_host_llm_completion(monkeypatch):
+    calls = []
+
+    def host_complete(system, user, timeout):
+        calls.append((system, user, timeout))
+        return "  host answer  "
+
+    provider = ProviderSettings("hermes", "", "", "hermes", timeout_sec=45, host_complete=host_complete)
+    with ChatClient(provider) as client:
+        assert client.complete("system", "user") == "host answer"
+    assert calls == [("system", "user", 45.0)]
+
+
+def test_chat_client_host_llm_wraps_errors_and_empty_content():
+    def failing(system, user, timeout):
+        raise RuntimeError("host route failed")
+
+    provider = ProviderSettings("hermes", "", "", "hermes", host_complete=failing)
+    with pytest.raises(ModelError, match="host route failed"):
+        ChatClient(provider).complete("s", "u")
+    empty = ProviderSettings("hermes", "", "", "hermes", host_complete=lambda s, u, t: "   ")
+    with pytest.raises(ModelError, match="empty content"):
+        ChatClient(empty).complete("s", "u")

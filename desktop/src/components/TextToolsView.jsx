@@ -15,6 +15,18 @@ const ACTIONS = {
   }
 }
 
+function textOperationError(err, fallback) {
+  if (err && err.status === 404) {
+    return 'The Text tools backend is not loaded. Restart Hermes and try again.'
+  }
+  return errorMessage(err) || fallback
+}
+
+function unchangedError(reason) {
+  const text = String(reason || 'The operation failed.')
+  return text.endsWith('.') ? `${text} Your text was not changed.` : `${text}. Your text was not changed.`
+}
+
 export function TextToolsView({ ctx, api, onStatusChange }) {
   const [text, setText] = useState('')
   const [error, setError] = useState('')
@@ -61,15 +73,17 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
           setStatus('Cancelled. Your text was not changed.')
           setJob(null)
         } else if (next.status === 'error') {
-          const reason = next.error || 'The operation failed.'
-          setError(reason.endsWith('.') ? `${reason} Your text was not changed.` : `${reason}. Your text was not changed.`)
+          setError(unchangedError(next.error || 'The operation failed.'))
           setStatus('')
           setJob(null)
         } else {
           setJob(next)
         }
       } catch (err) {
-        if (!stopped) setError(errorMessage(err))
+        if (!stopped) {
+          setError(unchangedError(textOperationError(err, 'Could not check the text operation.')))
+          if (err && err.status === 404) setJob(null)
+        }
       } finally {
         pollBusyRef.current = false
       }
@@ -96,7 +110,7 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
       const created = await api.startTextTransform(text, action)
       setJob(created)
     } catch (err) {
-      setError(errorMessage(err) || 'Could not start the text operation.')
+      setError(unchangedError(textOperationError(err, 'Could not start the text operation.')))
     } finally {
       setStartingAction('')
     }
@@ -116,7 +130,7 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
         if (next) setJob(next)
       }
     } catch (err) {
-      setError(errorMessage(err) || 'Could not cancel the text operation.')
+      setError(textOperationError(err, 'Could not cancel the text operation.'))
     } finally {
       setCancelling(false)
     }
@@ -133,7 +147,8 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
       </div>
       {error ? (
         <div className="ck-alert" role="alert" data-kind="error">
-          {error}
+          <strong>Text tools error</strong>
+          <span>{error}</span>
         </div>
       ) : null}
       <div className="ck-field">

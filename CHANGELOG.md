@@ -3,7 +3,9 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.4] — 2026-12-30
+
+Native Hermes SDK plugin integration with an integrated Workbench UI, Hermes-managed settings and write-only profile secrets.
 
 ### Added
 

@@ -2,12 +2,12 @@
 # CondenseKit one-command installer for Ubuntu/Debian (Linux x86_64).
 #
 # Usage:
-#   curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.4/install.sh -o condensekit-install.sh
+#   curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.5/install.sh -o condensekit-install.sh
 #   bash condensekit-install.sh
 #
 # Environment overrides:
 #   HERMES_HOME=~/.hermes              Hermes home to install into
-#   CONDENSEKIT_VERSION=v1.0.0-rc.4    release tag to download
+#   CONDENSEKIT_VERSION=v1.0.0-rc.5    release tag to download
 #   CONDENSEKIT_BASE_URL=https://...   release download base URL (mirrors/tests)
 #   CONDENSEKIT_FORCE=1                replace an existing CondenseKit install
 #   CONDENSEKIT_NO_ENABLE=1            install files but skip `hermes plugins enable`
@@ -16,7 +16,7 @@
 set -Eeuo pipefail
 
 REPO="playa77/condensekit"
-VERSION="${CONDENSEKIT_VERSION:-v1.0.0-rc.4}"
+VERSION="${CONDENSEKIT_VERSION:-v1.0.0-rc.5}"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 FORCE="${CONDENSEKIT_FORCE:-0}"
 NO_ENABLE="${CONDENSEKIT_NO_ENABLE:-0}"

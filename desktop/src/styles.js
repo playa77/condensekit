@@ -51,6 +51,8 @@ export const CSS = `
 .ck-btn:disabled{opacity:.48;cursor:not-allowed}
 .ck-btn[data-variant="primary"]{background:var(--ui-bg-primary,var(--ck-accent));border-color:var(--ck-accent);color:var(--ui-text-primary)}
 .ck-btn[data-variant="danger"]{color:var(--ck-danger);border-color:var(--ck-danger)}
+.ck-btn[data-variant="danger-quiet"]{background:none;border-color:transparent;color:var(--ck-danger)}
+.ck-btn[data-variant="danger-quiet"]:hover:not(:disabled){background:var(--ck-hover);border-color:var(--ck-danger)}
 .ck-btn[data-variant="ghost"]{background:none;border-color:var(--ck-border);color:var(--ck-text-2)}
 .ck-btn[data-size="small"]{min-height:24px;padding:2px 7px;font-size:11px}
 .ck-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;
@@ -74,6 +76,13 @@ export const CSS = `
 .ck-alert[data-kind="warn"]{border-color:var(--ck-warning);color:var(--ck-warning)}
 .ck-alert[data-kind="ok"]{border-color:var(--ck-success);color:var(--ck-success)}
 .ck-alert p{margin:0}
+.ck-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  border:1px solid var(--ck-border);border-left:3px solid var(--ck-warning);border-radius:8px;
+  background:var(--ck-panel-2);padding:8px 10px}
+.ck-confirm-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 260px}
+.ck-confirm-title{font-size:12px;font-weight:600;color:var(--ck-text)}
+.ck-confirm-detail{margin:0;font-size:12px;color:var(--ck-text-2);overflow-wrap:anywhere}
+.ck-confirm-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
 .ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}

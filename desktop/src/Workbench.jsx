@@ -14,6 +14,7 @@ import {
   errorMessage,
   mergeLogEntries,
   nextTabId,
+  queueClearConfirmation,
   runProgress
 } from './helpers.js'
 
@@ -29,6 +30,8 @@ export function Workbench({ ctx }) {
   const [actionStatus, setActionStatus] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [runBusy, setRunBusy] = useState(false)
+  const [clearBusy, setClearBusy] = useState(false)
+  const [clearPrompt, setClearPrompt] = useState(null)
   const [textWork, setTextWork] = useState({ active: false, label: '' })
   const [resetArmed, setResetArmed] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
@@ -124,6 +127,7 @@ export function Workbench({ ctx }) {
 
   const activeRun = boot?.active_run || null
   const lastRun = boot?.last_run || null
+  const latestRun = activeRun || lastRun
   const runRunning = Boolean(activeRun && activeRun.status === 'running')
   const fastPolling = runRunning || textWork.active
   const pollMs = fastPolling ? 1500 : 4000
@@ -145,6 +149,7 @@ export function Workbench({ ctx }) {
       const next = new Set([...prev].filter(id => ids.has(id)))
       return next.size === prev.size ? prev : next
     })
+    if (!entries.length) setClearPrompt(null)
   }, [entries])
 
   const persistSetting = useCallback(
@@ -361,6 +366,36 @@ export function Workbench({ ctx }) {
       )
       setActionError(errorMessage(err))
     }
+  }
+
+  async function performClearQueue() {
+    if (clearBusy) return
+    setClearPrompt(null)
+    setClearBusy(true)
+    setActionError('')
+    setActionStatus('')
+    try {
+      const result = await api.clearBatch()
+      if (result?.batch) updateBatch(result.batch)
+      setSelectedIds(new Set())
+      setActionStatus('Queue cleared.')
+    } catch (err) {
+      setActionError(errorMessage(err))
+      void refreshBootstrap()
+    } finally {
+      setClearBusy(false)
+    }
+  }
+
+  function requestClearQueue() {
+    if (!entries.length || clearBusy) return
+    const summary = queueClearConfirmation(entries, latestRun)
+    setActionError('')
+    if (summary.needsConfirmation) {
+      setClearPrompt(summary)
+      return
+    }
+    void performClearQueue()
   }
 
   async function runBatch() {
@@ -610,6 +645,8 @@ export function Workbench({ ctx }) {
                 lastRun={lastRun}
                 runRunning={runRunning}
                 runBusy={runBusy}
+                clearPrompt={clearPrompt}
+                clearBusy={clearBusy}
                 parallelLlm={Boolean(settings?.parallel_llm)}
                 onParallelLlmChange={checked => void changeParallelLlm(checked)}
                 onToggleSelect={toggleSelect}
@@ -620,6 +657,9 @@ export function Workbench({ ctx }) {
                 onRemove={id => void removeEntry(id)}
                 onRemoveSelected={() => void removeSelected()}
                 onBulkDestination={() => void bulkSetDestinationPrompt()}
+                onClearQueue={requestClearQueue}
+                onConfirmClearQueue={() => void performClearQueue()}
+                onCancelClearQueue={() => setClearPrompt(null)}
                 onRun={() => void runBatch()}
                 onCancelRun={() => void cancelRun()}
                 onRetryFailed={id => void retryFailed(id)}

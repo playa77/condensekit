@@ -36,6 +36,8 @@ def test_batch_store_concurrent_add_update_snapshot(tmp_path):
         try:
             while not stop.is_set():
                 snapshots.append(store.snapshot())
+                # Polling at full speed under the GIL can starve the writer threads.
+                stop.wait(0.001)
         except Exception as exc:  # pragma: no cover - surfaced by assertion below
             errors.append(exc)
 

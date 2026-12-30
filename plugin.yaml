@@ -1,7 +1,18 @@
 name: condensekit
 version: 1.0.0-rc.3
-description: Document condensation, transformation, analysis and research workbench with a persistent mixed batch queue.
+description: Document condensation, transformation, analysis and research workbench with a persistent mixed task list.
 author: condensekit contributors
 license: MIT
 kind: standalone
 requires_python: ">=3.11"
+requires_hermes: ">=1.1.0"
+manifest_version: 2
+optional_env:
+  - CONDENSEKIT_OPENROUTER_API_KEY
+  - CONDENSEKIT_OPENCODE_GO_API_KEY
+  - CONDENSEKIT_EXA_API_KEY
+config_schema:
+  config: {type: dict, label: CondenseKit configuration, description: Managed by the CondenseKit workbench}
+  openrouter_api_key: {type: secret, env: CONDENSEKIT_OPENROUTER_API_KEY}
+  opencode_go_api_key: {type: secret, env: CONDENSEKIT_OPENCODE_GO_API_KEY}
+  exa_api_key: {type: secret, env: CONDENSEKIT_EXA_API_KEY}

@@ -29,7 +29,7 @@ def _read(path: Path, default: Any) -> Any:
     except FileNotFoundError:
         return copy.deepcopy(default)
     except (OSError, ValueError) as exc:
-        raise CondenseError(f"Cannot read batch state {path}: {exc}") from exc
+        raise CondenseError(f"Cannot read task list state {path}: {exc}") from exc
 
 
 def _write(path: Path, value: Any) -> None:
@@ -81,19 +81,19 @@ def validate_source(source: Any) -> dict:
         return {"kind": "youtube", "ref": ref.strip()}
     doc_id = source.get("doc_id")
     if not isinstance(doc_id, str) or not doc_id:
-        raise ValidationError("Paste sources need a working document id")
+        raise ValidationError("Text sources need a working text id")
     return {"kind": "workdoc", "doc_id": doc_id, "revision": source.get("revision")}
 
 
 def validate_entry(entry: Any) -> dict:
     if not isinstance(entry, dict):
-        raise ValidationError("Batch entry must be an object")
+        raise ValidationError("Task must be an object")
     operation = entry.get("operation")
     if operation not in OPERATIONS:
         raise ValidationError(f"Unknown operation: {operation}")
     sources = entry.get("sources")
     if not isinstance(sources, list) or not sources:
-        raise ValidationError("A batch entry needs at least one source")
+        raise ValidationError("A task needs at least one source")
     clean_sources = [validate_source(s) for s in sources]
     result: dict[str, Any] = {
         "id": entry.get("id") if isinstance(entry.get("id"), str) and entry.get("id") else "e_" + uuid.uuid4().hex[:12],
@@ -121,11 +121,11 @@ def validate_entry(entry: Any) -> dict:
         raise ValidationError("Deep research needs a destination folder")
     if operation in {"translate", "proofread"} and any(s["kind"] == "workdoc" for s in clean_sources):
         if len(clean_sources) != 1:
-            raise ValidationError("A paste transform entry contains exactly one working document")
+            raise ValidationError("A text transform task contains exactly one working text")
     if operation in {"research", "analyze", "summarize"}:
         for source in clean_sources:
             if source["kind"] == "workdoc" and not destination:
-                raise ValidationError("Paste actions that write files need a destination folder")
+                raise ValidationError("Working text tasks that write files need a destination folder")
     if operation in {"summarize", "translate", "proofread", "analyze", "research"}:
         for source in clean_sources:
             if source["kind"] in {"url", "youtube"} and not destination:
@@ -173,15 +173,17 @@ class BatchStore:
             for index, entry in enumerate(entries):
                 if entry["id"] == entry_id:
                     merged = {**entry, **patch, "id": entry_id, "created_at": entry.get("created_at")}
-                    entries[index] = validate_entry(merged)
-                    return self._commit(entries)
-            raise CondenseError(f"Unknown batch entry: {entry_id}")
+                    clean = validate_entry(merged)
+                    entries[index] = clean
+                    self._commit(entries)
+                    return copy.deepcopy(clean)
+            raise CondenseError(f"Unknown task: {entry_id}")
 
     def remove(self, entry_id: str) -> dict:
         with self._lock:
             entries = [e for e in self._current["entries"] if e["id"] != entry_id]
             if len(entries) == len(self._current["entries"]):
-                raise CondenseError(f"Unknown batch entry: {entry_id}")
+                raise CondenseError(f"Unknown task: {entry_id}")
             return self._commit(entries)
 
     def reorder(self, ids: list[str]) -> dict:

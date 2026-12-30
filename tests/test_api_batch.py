@@ -1,19 +1,100 @@
+import json
+import os
+import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from condensekit_plugin import runner as runner_module
-from condensekit_plugin.api import router
+from condensekit_plugin.config import PROVIDER_SECRET_ENVS
 from condensekit_plugin.engine import SummaryResult
 from condensekit_plugin.errors import ModelAuthError
+from tests.fakes import FakeDashboardServices, FakeServices, make_client
+
+
+def _env_capture_stub(tmp_path, env_file):
+    import stat
+    stub = tmp_path / "env-capture-stub"
+    stub.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, re, sys\n"
+        f"open({str(env_file)!r}, 'w').write(json.dumps(dict(os.environ)))\n"
+        "prompt = sys.stdin.read()\n"
+        "m = re.search(r'Write the final report to exactly (.+?\\.md)\\.', prompt)\n"
+        "assert m, prompt\n"
+        "path = m.group(1)\n"
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+        "open(path, 'w').write('## 4. Bottom line\\n\\nCaptured result.\\n')\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    return stub
+
+
+def _run_analysis_with_stub(c, tmp_path, stub):
+    out = tmp_path / "out"
+    out.mkdir()
+    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "evidence", "title": "Note"}).json()
+    entry = {
+        "operation": "analyze",
+        "sources": [{"kind": "workdoc", "doc_id": doc["id"]}],
+        "destination": str(out),
+    }
+    assert c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry}).status_code == 200
+    assert c.put("/api/plugins/condensekit/settings", json={"hermes_command": str(stub)}).status_code == 200
+    started = c.post("/api/plugins/condensekit/batch/run")
+    assert started.status_code == 200, started.text
+    run = wait_run(c, started.json()["run"]["id"], timeout=10)
+    assert run["status"] == "completed", run
+    return run
+
+
+def test_delegated_child_env_uses_process_env_with_serving_profile(tmp_path, monkeypatch):
+    env_file = tmp_path / "child-env.json"
+    stub = _env_capture_stub(tmp_path, env_file)
+    monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    monkeypatch.setenv("HERMES_ACCEPT_HOOKS", "1")
+    monkeypatch.setenv("HERMES_ACP_AUTO_APPROVE", "1")
+    monkeypatch.setenv("UNRELATED_SECRET_TOKEN", "must-not-leak")
+    services = FakeServices(home=str(tmp_path / "serving-profile"))
+    c = make_client(FakeDashboardServices(services))
+    _run_analysis_with_stub(c, tmp_path, stub)
+    child_env = json.loads(env_file.read_text())
+    assert child_env["HERMES_HOME"] == str(services.profile_home)
+    assert child_env.get("PATH") == os.environ.get("PATH")
+    assert child_env.get("HOME") == os.environ.get("HOME")
+    for forbidden in ("HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS", "HERMES_ACP_AUTO_APPROVE", "UNRELATED_SECRET_TOKEN"):
+        assert forbidden not in child_env
+    assert services.process_env_calls == [()]
+
+
+def test_delegated_child_env_uses_profile_home_when_process_env_missing(tmp_path, monkeypatch):
+    env_file = tmp_path / "child-env.json"
+    stub = _env_capture_stub(tmp_path, env_file)
+    monkeypatch.setenv("PATH", "/custom/bin:/usr/bin")
+    monkeypatch.setenv("HOME", "/custom/home")
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    monkeypatch.setenv("HERMES_ACCEPT_HOOKS", "1")
+    monkeypatch.setenv("HERMES_ACP_AUTO_APPROVE", "1")
+    monkeypatch.setenv("UNRELATED_SECRET_TOKEN", "must-not-leak")
+    monkeypatch.setenv("CONDENSEKIT_OPENROUTER_API_KEY", "sk-env-secret")
+    services = FakeServices(home=str(tmp_path / "profile-home"), process_env_enabled=False)
+    c = make_client(FakeDashboardServices(services))
+    _run_analysis_with_stub(c, tmp_path, stub)
+    child_env = json.loads(env_file.read_text())
+    assert child_env["HERMES_HOME"] == str(services.profile_home)
+    assert child_env["PATH"] == "/custom/bin:/usr/bin"
+    assert child_env["HOME"] == "/custom/home"
+    assert child_env["LANG"] == "en_US.UTF-8"
+    for forbidden in (
+        "HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS", "HERMES_ACP_AUTO_APPROVE",
+        "UNRELATED_SECRET_TOKEN", "CONDENSEKIT_OPENROUTER_API_KEY",
+    ):
+        assert forbidden not in child_env
+    assert services.process_env_calls == []
 
 
 def client():
-    app = FastAPI()
-    app.include_router(router, prefix="/api/plugins/condensekit")
-    return TestClient(app)
+    return make_client()
 
 
 def add_key(c, provider="openrouter", key="sk-test-secret"):
@@ -53,12 +134,24 @@ def test_settings_never_return_or_log_keys_and_preserve_unedited_fields(tmp_path
     add_key(c, key="sk-rotated-secret")
     assert c.get("/api/plugins/condensekit/settings").json()["context_window_tokens"] == 64000
     assert c.get("/api/plugins/condensekit/settings").json()["last_web_url"] == "https://example.test/x"
-    revealed = c.post("/api/plugins/condensekit/settings/reveal", json={"target": "openrouter"})
-    assert revealed.json()["value"] == "sk-rotated-secret"
+    # Reveal was removed: keys are write-only and stored in Hermes profile secrets.
+    assert c.post("/api/plugins/condensekit/settings/reveal", json={"target": "openrouter"}).status_code == 404
+    services = c.dashboard_services.services  # type: ignore[attr-defined]
+    stored = json.dumps(services.settings.values)
+    assert "sk-rotated-secret" not in stored and "sk-test-secret" not in stored
+    assert services.secrets.values[PROVIDER_SECRET_ENVS["openrouter"]] == "sk-rotated-secret"
     # Validation failure keeps the prior good value.
     bad = c.put("/api/plugins/condensekit/settings", json={"providers": {"openrouter": {"model_id": "bare"}}})
     assert bad.status_code == 422 or bad.status_code == 400
     assert c.get("/api/plugins/condensekit/settings").json()["providers"]["openrouter"]["model_id"] == "z-ai/glm-5.3-flash"
+    # Clearing a key deletes it from secret storage.
+    cleared = c.put(
+        "/api/plugins/condensekit/settings",
+        json={"providers": {"openrouter": {"api_key": "", "clear_api_key": True}}},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["providers"]["openrouter"]["api_key_present"] is False
+    assert PROVIDER_SECRET_ENVS["openrouter"] not in services.secrets.values
 
 
 def test_batch_summary_writes_new_file_is_idempotent_and_keeps_source(tmp_path, monkeypatch):
@@ -138,7 +231,7 @@ def test_authentication_failure_halts_remaining_batch(tmp_path, monkeypatch):
     assert run["items"][1]["status"] == "cancelled"
 
 
-def test_batch_requires_key_advance_and_edit_refused_while_running(tmp_path, monkeypatch):
+def test_batch_requires_key_and_allows_queue_edits_during_active_run(tmp_path, monkeypatch):
     c = client()
     p = tmp_path / "x.txt"
     p.write_text("text")
@@ -154,12 +247,67 @@ def test_batch_requires_key_advance_and_edit_refused_while_running(tmp_path, mon
 
     monkeypatch.setattr(runner_module, "summarize", slow)
     run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
-    blocked = c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["10x"]}})
-    assert blocked.status_code == 409
+    added = c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["10x"]}},
+    )
+    assert added.status_code == 200
+    added_id = added.json()["added"][0]["id"]
+    patched = c.patch(
+        f"/api/plugins/condensekit/batch/entries/{added_id}",
+        json={"operation": "translate", "language": "en"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["entry"]["operation"] == "translate"
+    ids = list(reversed([entry["id"] for entry in patched.json()["batch"]["entries"]]))
+    assert c.post("/api/plugins/condensekit/batch/reorder", json={"ids": ids}).status_code == 200
+    assert c.delete(f"/api/plugins/condensekit/batch/entries/{added_id}").status_code == 200
+    # The running batch was snapshotted before these edits and keeps its original work.
     c.post(f"/api/plugins/condensekit/runs/{run['id']}/cancel")
     gate.set()
     finished = wait_run(c, run["id"])
     assert finished["status"] in {"completed", "cancelled"}
+    assert (tmp_path / "x.5x.md").exists()
+    assert not (tmp_path / "x.10x.md").exists()
+
+
+def test_queue_operations_never_change_active_run_snapshot(tmp_path, monkeypatch):
+    calls = []
+
+    def slow(text, kind, targets, provider, **kwargs):
+        calls.append(list(targets))
+        return fake_summary(text, kind, targets, provider, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", slow)
+    c = client()
+    add_key(c)
+    p1 = tmp_path / "one.txt"
+    p2 = tmp_path / "two.txt"
+    p1.write_text("one")
+    p2.write_text("two")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p1)}], "targets": ["5x"]}})
+    first_id = c.get("/api/plugins/condensekit/batch").json()["entries"][0]["id"]
+    gate = __import__("threading").Event()
+    original_slow = slow
+
+    def gated(*args, **kwargs):
+        gate.wait(2)
+        return original_slow(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", gated)
+    run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
+    # Add, edit and clear while the run is active. Snapshot already has p1 @5x only.
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p2)}], "targets": ["20x"]}})
+    c.patch(f"/api/plugins/condensekit/batch/entries/{first_id}", json={"targets": ["10x"]})
+    c.post("/api/plugins/condensekit/batch/clear")
+    gate.set()
+    finished = wait_run(c, run["id"])
+    assert finished["status"] == "completed"
+    assert finished["items"][0]["targets"] == ["5x"]
+    assert (tmp_path / "one.5x.md").exists()
+    assert not (tmp_path / "one.10x.md").exists()
+    assert not (tmp_path / "two.20x.md").exists()
+    assert c.get("/api/plugins/condensekit/batch").json()["entries"] == []
 
 
 def test_research_without_app_key_uses_stub_child_and_copies_verified_report(tmp_path):
@@ -337,3 +485,115 @@ def test_logs_are_redacted_and_workdoc_api_revision_safe(tmp_path):
     assert any("accidental" in line["text"] for line in lines)
     assert "sk-unique-secret-value" not in str(lines)
     assert "abc123" not in str(lines)
+
+
+def test_batch_run_emits_progress_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "summarize", fake_summary)
+    c = client()
+    add_key(c)
+    source = tmp_path / "x.txt"
+    source.write_text("text")
+    c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(source)}], "targets": ["5x"]}},
+    )
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"])
+    services = c.dashboard_services.services  # type: ignore[attr-defined]
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        payloads = [payload for name, payload in services.events.events if name == "batch.changed"]
+        if any(
+            payload["run_id"] == run["id"]
+            and payload["status"] == "completed"
+            and payload["counts"]["ok"] == 1
+            for payload in payloads
+        ):
+            break
+        time.sleep(0.01)
+    else:  # pragma: no cover - only fails when no completion event is emitted
+        raise AssertionError("batch.changed completion event was not emitted")
+    assert payloads
+    for payload in payloads:
+        assert {"run_id", "status", "counts"} <= set(payload)
+
+
+def test_batch_run_survives_event_emitter_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "summarize", fake_summary)
+    c = client()
+    add_key(c)
+    services = c.dashboard_services.services  # type: ignore[attr-defined]
+
+    def failing_emit(event, payload=None):
+        raise RuntimeError("no connected clients")
+
+    services.events.emit = failing_emit
+    source = tmp_path / "x.txt"
+    source.write_text("text")
+    c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(source)}], "targets": ["5x"]}},
+    )
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"])
+    assert run["status"] == "completed"
+    assert (tmp_path / "x.5x.md").exists()
+
+
+def test_retry_failed_and_start_return_busy_while_run_is_active(tmp_path, monkeypatch):
+    gate = threading.Event()
+
+    def slow(*args, **kwargs):
+        gate.wait(3)
+        return fake_summary(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", slow)
+    c = client()
+    add_key(c)
+    source = tmp_path / "x.txt"
+    source.write_text("text")
+    c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(source)}], "targets": ["5x"]}},
+    )
+    run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
+    retry = c.post(f"/api/plugins/condensekit/runs/{run['id']}/retry-failed")
+    assert retry.status_code == 409
+    assert retry.json()["detail"]["code"] == "busy"
+    second = c.post("/api/plugins/condensekit/batch/run")
+    assert second.status_code == 409
+    assert second.json()["detail"]["code"] == "busy"
+    gate.set()
+    done = wait_run(c, run["id"])
+    assert done["status"] == "completed"
+
+
+def test_child_env_strips_bypass_vars_from_custom_process_env(tmp_path):
+    from condensekit_plugin.service import Service
+
+    services = FakeServices(home=str(tmp_path / "profile"))
+
+    def process_env(keep):
+        return {
+            "PATH": "/custom/bin",
+            "HERMES_HOME": "/profile/from-process-env",
+            "HERMES_YOLO_MODE": "1",
+            "HERMES_ACP_AUTO_APPROVE": "1",
+        }
+
+    services.process_env = process_env
+    env = Service(services)._child_env()
+    assert env["HERMES_HOME"] == "/profile/from-process-env"
+    assert "HERMES_YOLO_MODE" not in env
+    assert "HERMES_ACP_AUTO_APPROVE" not in env
+
+
+def test_child_env_falls_back_to_profile_home_when_process_env_fails(tmp_path):
+    from condensekit_plugin.service import Service
+
+    services = FakeServices(home=str(tmp_path / "profile"))
+
+    def process_env(keep):
+        raise RuntimeError("process env unavailable")
+
+    services.process_env = process_env
+    env = Service(services)._child_env()
+    assert env["HERMES_HOME"] == str(services.profile_home)

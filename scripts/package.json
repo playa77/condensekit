@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Hermes Desktop plugin half for CondenseKit",
   "scripts": {
-    "build": "node scripts/build-desktop.mjs",
-    "check": "node scripts/check-bundle.mjs",
-    "test": "node --test tests/frontend/*.test.mjs"
+    "build": "node build-desktop.mjs",
+    "check": "node check-bundle.mjs",
+    "test": "node --test ../tests/frontend/*.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

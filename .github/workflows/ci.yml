@@ -31,7 +31,8 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run check
-      - run: npm test
+          cache-dependency-path: scripts/package-lock.json
+      - run: npm --prefix scripts ci
+      - run: npm --prefix scripts run build
+      - run: npm --prefix scripts run check
+      - run: npm --prefix scripts test

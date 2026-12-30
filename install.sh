@@ -2,7 +2,8 @@
 # CondenseKit one-command installer for Ubuntu/Debian (Linux x86_64).
 #
 # Usage:
-#   curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh | bash
+#   curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.3/install.sh -o condensekit-install.sh
+#   bash condensekit-install.sh
 #
 # Environment overrides:
 #   HERMES_HOME=~/.hermes              Hermes home to install into
@@ -131,8 +132,8 @@ fi
 log "Enabling CondenseKit through Hermes (dependency consent may prompt)..."
 ENABLE_RC=0
 if (exec </dev/tty >/dev/tty) 2>/dev/null; then
-  # Copy/paste runs this script through a pipe; use the terminal for Hermes's
-  # dependency/enable prompts rather than the exhausted script pipe.
+  # Use the terminal for Hermes's dependency/enable prompts when the script is
+  # launched from a non-interactive shell.
   HERMES_HOME="$HERMES_HOME" "$HERMES_BIN" "${ENABLE_ARGS[@]}" </dev/tty || ENABLE_RC=$?
 else
   HERMES_HOME="$HERMES_HOME" "$HERMES_BIN" "${ENABLE_ARGS[@]}" || ENABLE_RC=$?

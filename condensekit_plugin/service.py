@@ -1,4 +1,4 @@
-"""Composition root connecting settings, batch, quick workspace and logging."""
+"""Composition root connecting settings, batch, text tools and logging."""
 
 from __future__ import annotations
 
@@ -13,13 +13,12 @@ from . import __version__
 from .batch_store import BatchStore
 from .config import DEFAULTS, ConfigStore, validate_config
 from .errors import BusyError, CondenseError, ConfigError, ValidationError
-from .extraction import extract_file
 from .hermes_delegate import APPROVAL_BYPASS_ENV, fallback_child_env, minimal_profile_env
 from .llm import ProviderSettings
 from .logging_setup import configure_logging, current_seq, recent_logs
 from .paths import config_path, data_dir, ensure_private_dir
 from .runner import BatchRunner
-from .workspace import QuickManager, WorkStore
+from .text_tools import TextTransformManager
 
 MODEL_OPERATIONS = {"translate", "proofread", "suggest"}
 
@@ -55,13 +54,11 @@ class Service:
         configure_logging()
         data_root = data_dir()
         ensure_private_dir(data_root)
-        self.work_store = WorkStore(data_root / "workdocs")
         self.batch_store = BatchStore(data_root / "batches")
-        self.quick = QuickManager(self.work_store)
-        self.quick.set_provider_factory(self.provider_snapshot)
+        self.text_tools = TextTransformManager()
+        self.text_tools.set_provider_factory(self.provider_snapshot)
         self.runner = BatchRunner(
             self.batch_store,
-            self.work_store,
             self.config_store,
             on_change=self._broadcast,
             child_env=self._child_env,
@@ -214,7 +211,7 @@ class Service:
         return self.runner.start(entries, runtime, provider)
 
     def assert_idle_quick_conflict(self) -> None:
-        """Batch and quick lanes are independent; this hook documents that choice."""
+        """Batch and text-tool lanes are independent; this hook documents that choice."""
 
     def cancel_batch(self, run_id: str) -> dict:
         run = self.runner.cancel(run_id)
@@ -243,16 +240,17 @@ class Service:
         entries = []
         for item in failed:
             source = item["source"]
-            if source["kind"] == "workdoc":
-                clean_source = {"kind": "workdoc", "doc_id": source["doc_id"], "revision": source.get("revision")}
-            elif source["kind"] == "file":
+            kind = source.get("kind")
+            if kind == "file":
                 clean_source = {"kind": "file", "path": source["path"]}
-            elif source["kind"] == "folder":
+            elif kind == "folder":
                 clean_source = {"kind": "folder", "path": source["path"]}
-            elif source["kind"] == "url":
+            elif kind == "url":
                 clean_source = {"kind": "url", "url": source["url"]}
-            else:
+            elif kind == "youtube":
                 clean_source = {"kind": "youtube", "ref": source["ref"]}
+            else:
+                raise ValidationError("This failed item uses a source kind that is no longer supported")
             operation = item["operation"]
             step = item["step"]
             entry = {
@@ -269,20 +267,6 @@ class Service:
         batch = self.batch_store.replace(entries)
         return {"batch": batch}
 
-    def create_workdoc(self, body: dict) -> dict:
-        if not isinstance(body, dict):
-            raise ValidationError("Text body must be an object")
-        title = str(body.get("title", "Untitled"))
-        if body.get("source_path"):
-            path = Path(str(body["source_path"]))
-            text, kind = extract_file(path)
-            title = title if body.get("title") else path.name
-            return self.work_store.create(text, title=title, source_kind=kind, source_path=str(path))
-        pasted = body.get("text")
-        if not isinstance(pasted, str):
-            raise ValidationError("Provide text or a source_path")
-        return self.work_store.create(pasted, title=title, source_kind="paste")
-
     def bootstrap(self) -> dict:
         run = self.runner.run(self.runner.active_id) if self.runner.active_id else self.runner.run(
             (self.batch_store.last_run() or {}).get("id", "")
@@ -295,8 +279,6 @@ class Service:
             "active_run": self.runner.run(self.runner.active_id) if self.runner.active_id else None,
             "last_run": run,
             "recent_runs": self.batch_store.list_runs(),
-            "workdocs": self.work_store.list_documents(),
-            "quick_jobs": self.quick.list(),
             "log_seq": current_seq(),
             "extensions": sorted([".txt", ".md", ".rst", ".html", ".htm", ".tex", ".org", ".adoc", ".pdf", ".docx", ".odt", ".rtf", ".epub", ".fb2"]),
             "server_time": time.time(),

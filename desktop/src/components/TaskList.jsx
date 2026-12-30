@@ -6,7 +6,6 @@ import { TaskRow } from './TaskRow.jsx'
 export function TaskList({
   entries,
   selectedIds,
-  titles,
   activeRun,
   lastRun,
   runRunning,
@@ -23,9 +22,7 @@ export function TaskList({
   onCancelRun,
   onRetryFailed,
   onRevealPath,
-  onOpenActivity,
-  onAddAction,
-  onWriteText
+  onOpenActivity
 }) {
   const [dragId, setDragId] = useState('')
   const latestRun = activeRun || lastRun
@@ -121,29 +118,9 @@ export function TaskList({
       {entries.length === 0 ? (
         <div className="ck-empty ck-empty-state">
           <h3 className="ck-subhead">Nothing to process yet</h3>
-          <p className="ck-muted">Add a document, folder, web page, YouTube video or text to create a task.</p>
-          <div className="ck-row ck-row-wrap">
-            <button type="button" className="ck-btn" onClick={() => onAddAction('files')}>
-              Add files…
-            </button>
-            <button type="button" className="ck-btn" onClick={() => onAddAction('folder')}>
-              Add folder…
-            </button>
-            <button type="button" className="ck-btn" onClick={() => onAddAction('web')}>
-              Add web page…
-            </button>
-            <button type="button" className="ck-btn" onClick={() => onAddAction('youtube')}>
-              Add YouTube…
-            </button>
-            <button type="button" className="ck-btn" onClick={onWriteText}>
-              Write text
-            </button>
-          </div>
-          <ul className="ck-empty-hints">
-            <li>Choose files from a folder</li>
-            <li>Process matching files in a folder when the run starts</li>
-            <li>Fetch and process a web page, video, or working text</li>
-          </ul>
+          <p className="ck-muted">
+            Use the Add to tasks toolbar above to add files, a folder, a web page, or YouTube.
+          </p>
         </div>
       ) : (
         <div className="ck-task-list" role="list" aria-label="Tasks">
@@ -153,7 +130,6 @@ export function TaskList({
               entry={entry}
               index={index}
               total={entries.length}
-              titles={titles}
               selected={selectedIds.has(entry.id)}
               status={statusInfo.get(entry.id) || taskStatusFromRun(entry, null)}
               runRunning={runRunning}

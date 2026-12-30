@@ -36,8 +36,7 @@ import {
   tabTrapTarget,
   taskSourceDetail,
   taskSourceTitle,
-  taskStatusFromRun,
-  workdocTitles
+  taskStatusFromRun
 } from '../../desktop/src/helpers.js'
 
 test('eligible source files exclude generated outputs and non-source extensions', () => {
@@ -133,22 +132,6 @@ test('batch entry validates operation-specific rules', () => {
   )
 
   assert.throws(
-    () => buildBatchEntry({ sources: [file], workdocId: 'wd_1', operation: 'translate', language: 'en' }),
-    /Working text sources only support/
-  )
-  assert.throws(
-    () =>
-      buildBatchEntry({
-        sources: [file],
-        workdocId: 'wd_1',
-        workdoc: { head_rev: 'rv_1' },
-        operation: 'summarize',
-        ratios: ['10x'],
-        destination: ''
-      }),
-    /destination folder/
-  )
-  assert.throws(
     () => buildBatchEntry({ sources: [file], operation: 'research', instructions: '   ', destination: '/tmp/out' }),
     /instructions/
   )
@@ -157,20 +140,8 @@ test('batch entry validates operation-specific rules', () => {
     /destination folder/
   )
 
-  const workdoc = buildBatchEntry({
-    sources: [],
-    workdocId: 'wd_1',
-    workdoc: { head_rev: 'rv_9' },
-    operation: 'summarize',
-    ratios: ['10x'],
-    wordTarget: '0',
-    analyze: false,
-    destination: '/tmp/out'
-  })
-  assert.deepEqual(workdoc.sources, [{ kind: 'workdoc', doc_id: 'wd_1', revision: 'rv_9' }])
-
   assert.throws(
-    () => buildBatchEntry({ sources: [{ kind: 'workdoc', doc_id: 'wd_1' }], operation: 'proofread' }),
+    () => buildBatchEntry({ sources: [{ kind: 'legacy-kind', id: 'x' }], operation: 'proofread' }),
     ValidationError
   )
   assert.throws(
@@ -180,6 +151,35 @@ test('batch entry validates operation-specific rules', () => {
   assert.throws(
     () => buildBatchEntry({ youtubeText: 'https://example.com/x', operation: 'analyze' }),
     /Invalid YouTube input/
+  )
+})
+
+test('all valid local operations build entries and research explains missing requirements', () => {
+  const file = { kind: 'file', path: '/tmp/a.md' }
+  const folder = { kind: 'folder', path: '/tmp/docs' }
+  assert.equal(
+    buildBatchEntry({ sources: [file], operation: 'summarize', ratios: ['10x'], wordTarget: '0', analyze: false, destination: '' }).destination,
+    null
+  )
+  assert.equal(buildBatchEntry({ sources: [file], operation: 'translate', language: 'de', destination: '' }).language, 'de')
+  assert.equal(buildBatchEntry({ sources: [file], operation: 'proofread', destination: '' }).operation, 'proofread')
+  assert.equal(buildBatchEntry({ sources: [file], operation: 'analyze', destination: '' }).operation, 'analyze')
+  assert.equal(buildBatchEntry({ sources: [folder], operation: 'suggest', destination: '' }).operation, 'suggest')
+  const research = buildBatchEntry({
+    sources: [file],
+    operation: 'research',
+    instructions: 'Investigate',
+    destination: '/tmp/out'
+  })
+  assert.equal(research.operation, 'research')
+  assert.equal(research.destination, '/tmp/out')
+  assert.throws(
+    () => buildBatchEntry({ sources: [file], operation: 'research', instructions: '', destination: '/tmp/out' }),
+    /instructions/
+  )
+  assert.throws(
+    () => buildBatchEntry({ sources: [file], operation: 'research', instructions: 'Investigate', destination: '' }),
+    /destination folder/
   )
 })
 
@@ -422,43 +422,17 @@ test('run summaries, grouping and quick labels are plain and consistent', () => 
 })
 
 test('source summary naming and destination labels use plain language', () => {
-  assert.equal(sourceLabel({ kind: 'workdoc', title: 'Notes' }), 'Text: Notes')
   assert.equal(sourceLabel({ kind: 'folder', path: '/tmp/docs' }), 'Folder: docs')
+  assert.equal(sourceLabel({ kind: 'youtube', ref: 'dQw4w9WgXcQ' }), 'YouTube: dQw4w9WgXcQ')
+  assert.equal(sourceLabel({ kind: 'legacy-kind', doc_id: 'hidden-id' }), 'legacy-kind')
   assert.equal(taskSourceTitle([{ kind: 'file', path: '/tmp/a.md' }, { kind: 'file', path: '/tmp/b.md' }]), '2 files')
   assert.equal(taskSourceTitle([{ kind: 'url', url: 'https://example.com' }]), 'https://example.com')
   assert.equal(taskSourceDetail([{ kind: 'file', path: '/tmp/a.md' }, { kind: 'url', url: 'https://example.com' }]), 'a.md · https://example.com')
-  assert.equal(summarizeSources([{ kind: 'workdoc', doc_id: 'wd_1' }]).text, '1 text')
+  assert.equal(summarizeSources([{ kind: 'folder', path: '/tmp/docs' }]).text, '1 folder')
+  assert.equal(summarizeSources([{ kind: 'youtube', ref: 'dQw4w9WgXcQ' }]).text, '1 YouTube')
   assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }] }), 'Same folder as the source')
   assert.equal(destinationLabel({ sources: [{ kind: 'url', url: 'https://example.com' }] }), 'Not set')
   assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }], destination: '/tmp/out' }), '/tmp/out')
-})
-
-test('working text sources resolve titles and never expose internal doc ids', () => {
-  const titles = workdocTitles([
-    { id: 'wd_1', title: 'Draft' },
-    { id: 'wd_2', title: '' }
-  ])
-  assert.deepEqual(titles, { wd_1: 'Draft', wd_2: '' })
-  assert.deepEqual(workdocTitles(new Map([['wd_1', 'Draft']])), { wd_1: 'Draft' })
-  assert.deepEqual(workdocTitles({ wd_1: { title: 'Draft' } }), { wd_1: 'Draft' })
-
-  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, titles), 'Text: Draft')
-  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1', title: 'Notes' }, titles), 'Text: Notes')
-  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_missing' }, titles), 'Text: Working text')
-  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }), 'Text: Working text')
-  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, new Map([['wd_1', 'Mapped']])), 'Text: Mapped')
-  assert.equal(summarizeSources([{ kind: 'workdoc', doc_id: 'wd_1' }], titles).labels[0], 'Text: Draft')
-  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
-  assert.equal(taskSourceDetail([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
-  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_deleted' }], titles), 'Text: Working text')
-  assert.ok(!sourceLabel({ kind: 'workdoc', doc_id: 'wd_secret' }, titles).includes('wd_secret'))
-
-  const groups = groupRunItemsByTask(
-    { items: [{ id: 'i1', entry_id: 'e1', operation: 'summarize', status: 'ok' }] },
-    [{ id: 'e1', operation: 'summarize', sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }],
-    titles
-  )
-  assert.equal(groups[0].title, 'Text: Draft')
 })
 
 test('task drafts and bulk payloads validate through the shared entry builder', () => {
@@ -504,29 +478,27 @@ test('task drafts and bulk payloads validate through the shared entry builder', 
   assert.throws(() => buildBulkDestinationPatches(entries, 'relative'), /absolute folder path/)
   assert.throws(() => buildBulkDestinationPatches([], '/tmp/out'), /at least one task/)
 
-  const workdocEntry = {
+  const researchEntry = {
     id: 'e3',
     operation: 'summarize',
-    sources: [{ kind: 'workdoc', doc_id: 'wd_1' }],
+    sources: [{ kind: 'file', path: '/tmp/c.md' }],
     targets: ['10x'],
     destination: ''
   }
-  assert.throws(() => buildOperationPatch(workdocEntry, 'translate'), ValidationError)
-  // Working text summarize without a destination is not valid for bulk apply.
-  assert.deepEqual(bulkOperationOptions([workdocEntry]), ['suggest'])
+  assert.equal(buildOperationPatch(researchEntry, 'translate').operation, 'translate')
+  assert.deepEqual(bulkOperationOptions([researchEntry]), ['summarize', 'translate', 'proofread', 'analyze', 'suggest'])
 })
 
-test('terminology uses plain working text wording', () => {
+test('validation wording names web and YouTube requirements and outputs render generically', () => {
   assert.throws(
     () => buildBatchEntry({ urlText: 'https://example.com/page', operation: 'analyze' }),
-    /Web, YouTube, and working text analysis jobs need a destination folder/
+    /Web and YouTube analysis jobs need a destination folder/
   )
   assert.throws(
-    () => buildBatchEntry({ sources: [{ kind: 'workdoc' }], operation: 'suggest' }),
-    /Working text source needs a doc_id/
+    () => buildBatchEntry({ sources: [{ kind: 'legacy' }], operation: 'summarize', ratios: ['10x'] }),
+    /Unknown source kind/
   )
-  assert.equal(outputLabel('workdoc:wd_123:rv_9'), 'Working text revision')
-  assert.equal(outputLabel('workdoc:wd_123'), 'Working text revision')
+  assert.equal(outputLabel('legacy-output:123'), 'legacy-output:123')
   assert.equal(outputLabel('/tmp/out/report.md'), '/tmp/out/report.md')
 })
 
@@ -584,10 +556,6 @@ test('resolved destination label resolves default local destinations', () => {
     ''
   )
   assert.equal(
-    resolvedDestinationLabel({ sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }),
-    ''
-  )
-  assert.equal(
     resolvedDestinationLabel({
       sources: [
         { kind: 'file', path: '/tmp/docs/a.md' },
@@ -599,14 +567,14 @@ test('resolved destination label resolves default local destinations', () => {
 })
 
 test('tab helpers cycle, wrap and trap keyboard focus', () => {
-  const views = ['workbench', 'editor']
-  assert.equal(nextTabId('workbench', views, 'ArrowRight'), 'editor')
-  assert.equal(nextTabId('editor', views, 'ArrowRight'), 'workbench')
-  assert.equal(nextTabId('workbench', views, 'ArrowLeft'), 'editor')
-  assert.equal(nextTabId('editor', views, 'ArrowLeft'), 'workbench')
-  assert.equal(nextTabId('editor', views, 'Home'), 'workbench')
-  assert.equal(nextTabId('workbench', views, 'End'), 'editor')
-  assert.equal(nextTabId('editor', views, 'Enter'), 'editor')
+  const views = ['workbench', 'text']
+  assert.equal(nextTabId('workbench', views, 'ArrowRight'), 'text')
+  assert.equal(nextTabId('text', views, 'ArrowRight'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'ArrowLeft'), 'text')
+  assert.equal(nextTabId('text', views, 'ArrowLeft'), 'workbench')
+  assert.equal(nextTabId('text', views, 'Home'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'End'), 'text')
+  assert.equal(nextTabId('text', views, 'Enter'), 'text')
 
   assert.equal(tabTrapTarget(0, 3, true), 2)
   assert.equal(tabTrapTarget(2, 3, false), 0)

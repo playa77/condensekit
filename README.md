@@ -1,6 +1,6 @@
 # CondenseKit for Hermes Desktop
 
-CondenseKit is a private, local-first document workbench for [Hermes Desktop](https://hermesagent.com/docs/developer-guide/desktop-plugin-sdk) 2.6 and later. It summarizes documents to requested lengths, translates and proofreads text, and delegates intelligence analysis and deep research to installed Hermes skills. A persistent task list accepts files, folders, web pages, YouTube transcripts and working text together.
+CondenseKit is a private, local-first document workbench for [Hermes Desktop](https://hermesagent.com/docs/developer-guide/desktop-plugin-sdk) 2.6 and later. It summarizes documents to requested lengths, translates and proofreads text, and delegates intelligence analysis and deep research to installed Hermes skills. A persistent task list accepts files, folders, web pages and YouTube transcripts together, and a stateless **Text tools** tab translates or proofreads pasted text in memory.
 
 The workbench is a native workspace tab and settings page. The Python backend runs inside the Hermes gateway. CondenseKit adds no server, account, telemetry, cloud storage or database.
 
@@ -94,13 +94,13 @@ hermes plugins install playa77/condensekit --enable --force
 
 ## What CondenseKit does
 
-- **One task list.** Add files, folders, URLs, YouTube references and working text, with a different operation and options for each task. One run can summarize a folder, translate a page, analyze a report and request research.
+- **One task list.** Add files, folders, URLs or YouTube references, choosing the operation, operation-specific fields and output folder in every add dialog. One run can summarize a folder, translate a page, analyze a report and request research.
 - **Folders expand at run time.** Adding a folder records the folder rather than a snapshot of its files. When the run starts, CondenseKit scans its immediate children, sorts them case-insensitively, filters to supported document extensions and excludes generated outputs.
 - **Length targets with verification.** Choose any combination of `5x`, `10x`, `20x` and a word target from 20 to 10,000. Length is measured on rendered visible words, not tokens or Markdown syntax. Bounded corrective retries retain the draft closest to the target.
 - **Large documents.** Input beyond 60% of the configured context window is split by paragraphs, then sentences, then hard character bounds. Section summaries are synthesized recursively, with a five-level reduce cap.
 - **Non-destructive outputs.** Existing summaries, captures and analysis copies are reused or skipped. New deliverables are published atomically and never replace existing files.
-- **Disk-backed quick editing.** The text editor is a view over a working text document stored on disk. Every edit is autosaved; translation and proofreading save immutable input and result revisions before changing what the editor shows.
-- **Translation and proofreading everywhere sensible.** Files and web captures get new deliverable files. Working text gets new revisions and supports deliberate back-and-forth translation, proofreading and history restore.
+- **Stateless Text tools.** A top-level **Text tools** tab transforms pasted text in place with **English<-->German** and **Properly**. Jobs run in memory through the same provider configuration, support cancellation, and keep nothing on disk.
+- **Translation and proofreading.** Text tools translate between English and German—primarily German to English, primarily English to German, and any other or mixed language to English with a fully lowercase result—and proofread in the text's own language while preserving meaning and casing. File and web tasks create new deliverable files.
 - **Hermes-delegated analysis and research.** Each delegated step launches one headless `hermes` child using installed skills, full tools and a 200-turn cap under your normal Hermes approval policy. Success requires the expected report on disk.
 - **Private defaults.** Keys are stored in Hermes profile secret storage, shown only as masked presence and redacted from logs; files are written with private permissions; archives are parsed in memory under size limits.
 
@@ -170,9 +170,9 @@ sha256sum -c SHA256SUMS
 
 ### Add tasks and run them
 
-1. **Files and folders:** open **Add files…** or **Add folder…** and choose a folder with **Choose folder…**. Select eligible top-level files and press **Add selected files**, or press **Add folder contents** to process matching files when the run starts; subfolders are not scanned. Chosen folders can be removed with **Remove access**.
-2. **Web and YouTube:** open **Add web page…** or **Add YouTube…**, enter one or more URLs or video references, choose a destination folder with **Choose folder…**, optionally pick an operation, and press **Add task**.
-3. **Working text:** open **Write text** or the **Editor** tab, create or choose working text, and use **Add to tasks** to queue a task for the current revision. The editor remains the home of quick Translate, Proofread, autosave and revision history.
+1. **Files and folders:** open **Add files…** or **Add folder…** and choose a source folder with **Choose source folder…**. In **Add files…**, select eligible top-level files and press **Add N files**. In **Add folder…**, review the top-level scan explanation and press **Add folder** to process matching files when the run starts; subfolders are not scanned. Both dialogs offer the same task options as web and YouTube: operation, operation-specific fields and an output folder. Leave the output folder blank to save beside the source; choosing a folder overrides it, and **Clear folder** restores the blank default. Research requires instructions and an output folder, and validation explains missing requirements inline. Chosen folders can be removed with **Remove access**.
+2. **Web and YouTube:** open **Add web page…** or **Add YouTube…**, enter one or more URLs or video references, choose the operation, operation-specific fields and required output folder, and press **Add task**.
+3. **Text tools:** switch to the **Text tools** tab, paste or type text, and press **English<-->German** or **Properly**. The result replaces the text box content in place. Nothing is saved, no task is created and no file is written. Switching back to the Workbench keeps the box content while the tab is open; reloading or restarting clears it.
 4. **Task settings:** select a task to edit its sources, operation, options and output folder in the inspector and press **Apply changes**. Multi-selection offers bulk operation, output-folder and remove actions when valid for the selected tasks.
 5. **Queue while working:** tasks can be reordered, edited, added or removed while a run is active. A run uses a snapshot taken when it starts, so changes apply to the next run.
 6. **Run tasks:** press **Run N tasks**. Work proceeds sequentially. The compact activity strip and the **Activity** drawer show progress, per-item results and failures.
@@ -181,14 +181,16 @@ The **Activity** drawer has **Current**, **History** and **Log** tabs. It shows 
 
 ### Operations and accepted inputs
 
-| Operation | Files and folders | Web / YouTube | Working text |
-| --- | --- | --- | --- |
-| Summarize | Selected ratio/word targets; optional analysis; writes beside source or to destination | Fetch/capture, then summarize | Daily numbered Markdown in destination |
-| Translate | New `<stem>.en.md` or `<stem>.de.md`; optional destination | Capture, then create output | New working-document revision |
-| Proofread | New `<stem>.proofread.md`; optional destination | Capture, then create output | New working-document revision |
-| Analyze | `<stem>.analysis.md` plus RESEARCH tree | Analyze saved capture | Save daily `.txt`, then analyze |
-| Research | With instructions and destination | From saved capture | Save daily `.txt`, then research |
-| Suggest topics | 3–5 numbered questions | 3–5 numbered questions | 3–5 numbered questions |
+| Operation | Files and folders | Web / YouTube |
+| --- | --- | --- |
+| Summarize | Selected ratio/word targets; optional analysis; writes beside source or to destination | Fetch/capture, then summarize in destination |
+| Translate | New `<stem>.en.md` or `<stem>.de.md`; optional destination | Capture, then create output in destination |
+| Proofread | New `<stem>.proofread.md`; optional destination | Capture, then create output in destination |
+| Analyze | `<stem>.analysis.md` plus RESEARCH tree | Analyze saved capture |
+| Research | With instructions and destination | With instructions and destination, from saved capture |
+| Suggest topics | 3–5 numbered questions | 3–5 numbered questions |
+
+The **Text tools** tab offers **English<-->German** translation and **Properly** proofreading separately from tasks; it creates no task and writes no file.
 
 An analysis-only run and a research run need no CondenseKit model key because the Hermes child uses its own provider configuration. Summaries with the optional analysis step still need the key for the summary targets.
 
@@ -198,15 +200,13 @@ An analysis-only run and a research run need no CondenseKit model key because th
 | --- | --- |
 | Ratio summary | `<stem>.5x.md`, `<stem>.10x.md`, `<stem>.20x.md`; existing output skipped |
 | Word summary | `<stem>.<N>w.md`; existing output skipped |
-| Text summary | `YYYY-MM-DD-NNN.md`, next sequence at write time; never skipped |
 | Web/YouTube capture | `<sanitized title>.txt`; existing non-empty capture reused, never overwritten |
 | Analysis copy | `<stem>.analysis.md`, skipped if present; report at `~/RESEARCH/<slug>/08_report/report.md` |
 | Research copy | Unique `~/RESEARCH/<slug>/` tree and `<slug>.research.md`; task suffixes avoid overwriting earlier runs |
 | Translation | `<stem>.en.md` or `<stem>.de.md`; existing output skipped |
 | Proofread | `<stem>.proofread.md`; existing output skipped |
-| Text capture for delegation | `YYYY-MM-DD-NNN.txt` with its own daily sequence |
 
-Generated outputs and daily files are excluded from scans. `.source.md` intermediates are neither created nor excluded.
+Generated outputs, including legacy daily-numbered files, are excluded from scans. `.source.md` intermediates are neither created nor excluded.
 
 A summarize task can select several targets and intelligence analysis together. Per-item failures do not stop the run. Model authentication failure is the exception: it halts the remaining run because every later model call would fail.
 
@@ -217,23 +217,19 @@ A summarize task can select several targets and intelligence analysis together. 
 - CSV, JSON, XML, YAML, INI, logs and other structured/configuration formats are ignored.
 - Files are sorted case-insensitively.
 - The scanner never modifies, moves or renames a source.
-- Generated outputs, analysis/research copies, translation and proofreading outputs, daily files and `.draft.md` files are excluded.
+- Generated outputs, analysis/research copies, translation and proofreading outputs, legacy daily-numbered files and `.draft.md` files are excluded.
 
-### Quick translation, proofreading and history
+### Text tools
 
-The editor's working text is stored under plugin data, not in the user's source folder. Typing is autosaved after a short pause and on blur. Saving creates a new immutable revision and names its parent; a second window saving from an older parent gets a conflict instead of overwriting newer work.
+The **Text tools** tab transforms pasted text in memory and replaces the box content in place on success. Nothing is written to disk and no task or deliverable is created.
 
-- **Translate:** automatic direction (mostly German → English, mostly English → German, mixed → English) or an explicit English/German target.
-- **Proofread:** corrects spelling, grammar and punctuation in the existing language without rewriting meaning, tone or Markdown structure.
-- **Oversized text:** both use the same chunking, bounded retry and cancellation rules as task model work. Chunk outputs are joined before a revision is saved.
-- **Always on disk:** the current text is saved before a transform submits; the result is saved as a revision before it is shown. A crash cannot lose a completed result.
-- **Changing while a transform runs:** another window's edits advance the head. The completed transform is then stored as a proposed revision. Apply it explicitly as a new child of current head, or discard it.
-- **History:** every revision remains addressable. Restore appends a new revision containing the older text; it never deletes history.
-- **Delete:** removes the working text together with its full revision history after explicit confirmation.
-
-The quick lane permits one interactive request and is independent from the sequential task worker. Up to two model requests may be in flight: the run's current request and one quick editor request. Hermes children remain serialized. Quick operations create no task and no deliverable in the source folder automatically.
-
-The working-text directory contains full text history. Remove text you no longer want retained.
+- **English<-->German:** primarily German text translates to English, primarily English text translates to German, and any other, mixed or uncertain language translates to English. The complete translated result is lowercased, including names and Markdown or code text.
+- **Properly:** corrects spelling, grammar and punctuation in the text's own language, preserves meaning, tone and original casing, and does not rephrase.
+- **Processing and failure:** empty submissions show an inline error. While a job runs, editing and the action buttons are disabled, a busy label and live status are announced, and Cancel is available. Success replaces the box content; failure or cancellation leaves the original text untouched and reports the error inline.
+- **Memory only:** the text box content and job state are in memory. Switching between **Workbench** and **Text tools** preserves the box content because both panels stay mounted, but reloading the desktop half or restarting the backend clears it.
+- **Chunking and cancellation:** oversized text uses the same context-bounded chunking and cooperative cancellation as task model work.
+- **Logging:** logs record only the job id, action, status and word counts; input and result text are never logged.
+- **Concurrency:** the quick lane permits one interactive text request alongside the sequential task worker, so up to two model requests may be in flight. Hermes children remain serialized. A running text job is reflected in the workbench status area.
 
 ### Analysis and research delegation
 
@@ -259,7 +255,7 @@ Nothing research-related starts before the user clicks **Run N tasks**. **Sugges
 - Output already written is never deleted by cancellation or retry.
 - A runner lease in plugin data prevents two Hermes gateway processes from running tasks at once.
 - On restart, a previously running run is marked **interrupted**. Completed outputs remain and are skipped on the next attempt. Runs never restart automatically, avoiding unexpected spending.
-- Quick-lane results already saved as revisions remain usable after a restart.
+- Text tools content and jobs are in memory only; reloading the desktop half or restarting the backend clears them. Cancelling a text transform leaves the text box unchanged.
 
 ---
 
@@ -308,7 +304,7 @@ Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain
 | Legacy config | `~/.config/condensekit/config.json` | Read once during migration; keys are moved to Hermes storage and the legacy file is removed |
 | Diagnostic log | `~/.local/state/condensekit/app.log` | Rotating 2 MiB × 3; redacted; file mode `0600` |
 | Task state and runs | `~/.local/share/condensekit/batches/` | Private; no API keys |
-| Working text and revisions | `~/.local/share/condensekit/workdocs/` | Private; contains full text history |
+| Legacy working-document data | `~/.local/share/condensekit/workdocs/` | Retained untouched from earlier releases; no longer read or written |
 | Runner lease | `~/.local/share/condensekit/runner.lock` | Cross-process run exclusion |
 | YouTube politeness stamp | `~/.cache/yttget/last-request` | Shared with compatible tools |
 | Analysis/research audit trees | `~/RESEARCH/<slug>/` | Full child output; report at `08_report/report.md` |
@@ -323,10 +319,10 @@ Runtime directory overrides for development/tests: `CONDENSEKIT_LOG_PATH`, `COND
 - Provider and Exa keys are write-only: they are never included in bootstrap/settings responses or logs. Only masked presence and a short suffix are returned; there is no reveal action.
 - Every log handler redacts registered configured keys, bearer tokens, common key/token parameter forms and keys rotated into the running process.
 - A corrupt configuration is never silently reset. The tab shows the error and offers an explicit reset that discards the unreadable configuration and stored keys.
-- Outputs use hidden, private temporary files and atomic publication. Existing deliverables are not replaced. Daily sequences are allocated at write time and retried if another process wins the race.
+- Outputs use hidden, private temporary files and atomic publication. Existing deliverables are not replaced.
 - Archive formats are parsed in memory with entry-count, per-entry size, total uncompressed size and compression-ratio limits. PDF encryption, DRM-protected ebooks and empty extraction fail per item.
 - Extraction libraries do not invoke external converter binaries. XML parsing disables external entities/network access.
-- The plugin backend inherits the OS permissions of the Hermes gateway. Folder choices and pickers are desktop-user choices; chosen folder access can be released from the Add from folder dialog. The backend still enforces destination existence, sanitized names and non-overwriting writes.
+- The plugin backend inherits the OS permissions of the Hermes gateway. Folder choices and pickers are desktop-user choices; chosen folder access can be released from the Add files and Add folder dialogs. The backend still enforces destination existence, sanitized names and non-overwriting writes.
 - A loaded Hermes plugin is trusted local code. Hermes plugin enable switches and Python dependency consent remain user decisions.
 
 This release targets a local backend. On a remote Hermes gateway, a path chosen on the desktop resolves on the gateway machine and is not translated or uploaded.
@@ -346,7 +342,8 @@ This release targets a local backend. On a remote Hermes gateway, a path chosen 
 | No `hermes` command found | Add Hermes's CLI to PATH or enable CondenseKit through Hermes itself. Model features work without it; analysis and research do not. |
 | Analysis/research says report missing or approval denied | The child exited without writing the required report, or your normal Hermes approval policy denied a tool call. Check the installed skill, configure Hermes approvals or the command/tool allowlist, and inspect the named Hermes session. |
 | Model calls fail with 401/403 | Check the active provider key. Authentication failures halt the whole run and are not retried. |
-| Quick transform shows a proposed result | Another window advanced the working text while the transform ran. Apply or discard explicitly. |
+| Text tools shows an error | The error explains the cause inline and the text box is left unchanged. Check the active provider key and Settings, then try again. |
+| Text tools content disappeared after reload or restart | Text tools keeps the box content in memory only; reloading the desktop half or restarting the backend clears it. |
 | Desktop plugin import error after editing | Rebuild `desktop/plugin.js` with `npm --prefix scripts run build` and use a clean packaged tree. Only SDK and React imports are allowed. |
 | Need a fresh configuration | Use the explicit reset in the workbench after reading the corrupt-configuration warning. This discards stored keys in the active Hermes profile. |
 
@@ -393,7 +390,7 @@ condensekit_plugin/
   words.py, chunking.py     visible-word counts and context-bounded chunking
   llm.py, engine.py         transport, retries, summaries and transforms
   hermes_delegate.py        headless child contract, report verification and approval errors
-  workspace.py              revisioned working text and quick lane
+  text_tools.py             in-memory text-transform jobs for Text tools
   batch_store.py, runner.py persistent task planning and sequential execution
   naming.py, output.py      output allocation and atomic publication
 desktop/src/                authored React/JSX UI source (Workbench + components)
@@ -414,9 +411,10 @@ docs/releases/              release notes and verification records
 ### Architecture decisions
 
 - [ADR 0001](docs/adr/0001-hermes-plugin-host.md): Hermes is the presentation and packaging host; no PySide window or standalone workbench executable.
-- [ADR 0002](docs/adr/0002-mixed-batch-and-quick-lane.md): persistent mixed task list, sequential worker and one separate quick lane.
-- [ADR 0003](docs/adr/0003-disk-backed-working-documents.md): working text as disk-backed immutable revision histories.
-- [ADR 0004](docs/adr/0004-hermes-sdk-services-and-workbench.md): Hermes SDK Plugin + dashboard backend, per-profile bound services, Hermes-managed settings/secrets, profile-scoped child environment, and the integrated Workbench UI.
+- [ADR 0002](docs/adr/0002-mixed-batch-and-quick-lane.md): persistent mixed task list, sequential worker and one separate quick lane; amended by ADR 0005 so the quick lane is stateless Text tools only.
+- [ADR 0003](docs/adr/0003-disk-backed-working-documents.md): disk-backed working documents; superseded by ADR 0005.
+- [ADR 0004](docs/adr/0004-hermes-sdk-services-and-workbench.md): Hermes SDK Plugin + dashboard backend, per-profile bound services, Hermes-managed settings/secrets, profile-scoped child environment, and the integrated Workbench UI; amended by ADR 0005 for the Workbench and Text tools tabs.
+- [ADR 0005](docs/adr/0005-remove-editor-and-stateless-text-tools.md): removal of the Editor and working-document system, stateless Text tools, shared task options in all add dialogs and a single add-action toolbar.
 
 The desktop bundle is plain ESM using `jsx()`/`jsxs()` because Hermes loads disk plugins uncompiled. Runtime imports are limited to `@hermes/plugin-sdk`, `react` and `react/jsx-runtime`. Styles use Hermes theme variables, not literal colors. Timers, listeners and injected styles are owned by the plugin context so disable/hot-reload cleans them up.
 
@@ -424,8 +422,8 @@ The desktop bundle is plain ESM using `jsx()`/`jsxs()` because Hermes loads disk
 
 CI runs on Ubuntu with Python 3.12 and Node 22:
 
-- Backend tests cover extraction fixtures, malformed/DRM/encrypted/bounded archives, folder scanning, capture reuse and politeness stamps, model retry classes and request shape, visible-word counting, chunking, config migration/permissions/redaction, atomic output and daily sequences, working-text CAS conflicts and stale proposals, task planning/partial failure/cancellation/leases, a stub Hermes executable, API route contracts, release installer internals and the shell install script via a local HTTP mirror.
-- Frontend tests cover validation, operation eligibility, settings payloads, error parsing and log merging. Bundle checks enforce the import surface and absence of literal colors/JSX.
+- Backend tests cover extraction fixtures, malformed/DRM/encrypted/bounded archives, folder scanning, capture reuse and politeness stamps, model retry classes and request shape, visible-word counting, chunking, config migration/permissions/redaction, atomic output, in-memory text-tool jobs and cancellation, startup cleanup of retired queued tasks, task planning/partial failure/cancellation/leases, a stub Hermes executable, API route contracts, release installer internals and the shell install script via a local HTTP mirror.
+- Frontend tests cover validation, operation eligibility, local and web task options, settings payloads, error parsing and log merging. Bundle checks enforce the import surface and absence of literal colors/JSX.
 - Live model, Exa, YouTube and installed-skill calls are intentionally opt-in and excluded from CI because they require credentials and spend money.
 
 ---
@@ -449,8 +447,8 @@ Release notes live in [docs/releases](docs/releases). Candidate and final tags a
 
 - CondenseKit is a Hermes plugin. There is no standalone PySide application, standalone workbench binary or bundled Hermes.
 - v1 supports a local Hermes backend only.
-- Processing is sequential. One quick editor request may overlap the run's current model request; no other parallel model, acquisition or Hermes-child work is scheduled by CondenseKit.
-- No built-in general Markdown viewer or editor beyond the working-document editor, no OCR, no DRM removal, no recursive folder scan, no cloud sync, no cost cap or billing meter, and no multi-user access control.
+- Processing is sequential. One interactive Text tools request may overlap the run's current model request; no other parallel model, acquisition or Hermes-child work is scheduled by CondenseKit.
+- No built-in general Markdown viewer or editor, no OCR, no DRM removal, no recursive folder scan, no cloud sync, no cost cap or billing meter, and no multi-user access control.
 - Model, Exa, YouTube and installed-skill quality and behavior follow the configured external services and installed Hermes skills.
 - Release verification uses deterministic fixtures, mocked transports, a stub Hermes executable, local server tests and real installer execution. A graphical Hermes Desktop launch and live external calls are not part of automated CI.
 - The installer executable is dynamically linked to the system C library and targets Linux x86_64.

@@ -1,6 +1,6 @@
 # ADR 0002: A persistent mixed batch plus a separate quick lane
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0005](0005-remove-editor-and-stateless-text-tools.md)
 - Date: 2026-12-29
 - Requirement links: PRD P-06, FR-07–FR-30; approved expansion
 
@@ -37,3 +37,11 @@ scan exclusion list because CondenseKit emits them.
 - A cross-process lease prevents two gateway processes from running batches.
 - Existing outputs are skipped rather than overwritten. Research slugs and
   analysis run trees are allocated uniquely for batch work.
+
+## Amendment (ADR 0005)
+
+The quick lane is now the stateless **Text tools** lane only. It no longer
+reads or writes working documents or revisions, keeps all jobs, input and
+results in memory, and creates no task or deliverable. It still permits one
+interactive model request alongside the sequential batch worker. The
+working-document source kind and workdoc quick jobs are removed.

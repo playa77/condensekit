@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 
 import {
   OPERATIONS,
-  allowedOperationsFor,
   buildBulkOperationPatches,
   bulkOperationOptions,
   buildEntryPatch,
@@ -19,7 +18,6 @@ import { OperationFields } from './OperationFields.jsx'
 export function TaskInspector({
   selectedEntries,
   entry,
-  titles,
   onApply,
   onRemove,
   onRemoveSelected,
@@ -168,8 +166,6 @@ export function TaskInspector({
     )
   }
 
-  const hasWorkdoc = draft.sources.some(source => source.kind === 'workdoc')
-  const allowedOps = allowedOperationsFor(hasWorkdoc)
   const localOnly = draft.sources.length > 0 && draft.sources.every(source => source.kind === 'file' || source.kind === 'folder')
   const destinationEntry = { ...entry, ...draft }
   const destinationText = destinationLabel(destinationEntry)
@@ -240,13 +236,13 @@ export function TaskInspector({
         <div className="ck-source-list">
           {draft.sources.map(source => (
             <div key={sourceKey(source)} className="ck-source-row">
-              <span className="ck-source-text" title={source.path || source.url || source.ref || sourceLabel(source, titles)}>
-                {sourceLabel(source, titles)}
+              <span className="ck-source-text" title={source.path || source.url || source.ref || sourceLabel(source)}>
+                {sourceLabel(source)}
               </span>
               <button
                 type="button"
                 className="ck-x"
-                aria-label={`Remove source ${sourceLabel(source, titles)}`}
+                aria-label={`Remove source ${sourceLabel(source)}`}
                 disabled={draft.sources.length <= 1}
                 onClick={() => update({ sources: draft.sources.filter(item => sourceKey(item) !== sourceKey(source)) })}
               >
@@ -265,13 +261,10 @@ export function TaskInspector({
           value={draft.operation}
           onChange={event => changeOperation(event.target.value)}
         >
-          {allowedOps.map(id => (
-            <option key={id} value={id}>{operationLabel(id)}</option>
+          {OPERATIONS.map(op => (
+            <option key={op.id} value={op.id}>{op.label}</option>
           ))}
         </select>
-        {hasWorkdoc ? (
-          <span className="ck-field-hint">Working text supports Summarize, Analyze, Research and Suggest topics in tasks.</span>
-        ) : null}
       </div>
 
       <OperationFields draft={draft} onChange={update} idPrefix="ck-inspector" />
@@ -295,7 +288,7 @@ export function TaskInspector({
           <span className="ck-mono ck-muted">{resolvedDestination}</span>
         ) : null}
         <span className="ck-field-hint">
-          Required for web/YouTube captures, research, and working text files. Local files without a folder write beside the source.
+          Local files and folders without a folder write beside the source. Required for web/YouTube captures and deep research.
         </span>
       </div>
 

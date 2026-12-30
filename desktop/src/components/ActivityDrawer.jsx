@@ -8,23 +8,21 @@ import {
   nextTabId,
   operationLabel,
   outputLabel,
-  quickStatusLabel,
   runProgress,
   statusLabel,
   stepLabel,
-  taskStatusFromRun,
-  workdocTitle
+  taskStatusFromRun
 } from '../helpers.js'
 
 const ACTIVITY_TABS = ['current', 'history', 'log']
 
-function RunItem({ item, titles, onRevealPath }) {
+function RunItem({ item, onRevealPath }) {
   return (
     <article className="ck-run-item">
       <div className="ck-run-item-head">
         <div className="ck-stack-grow">
           <div className="ck-run-item-title">
-            {item.source_display || item.source?.path || item.source?.url || (item.source?.doc_id ? workdocTitle(titles, item.source.doc_id) : 'Source')}
+            {item.source_display || item.source?.path || item.source?.url || item.source?.ref || 'Source'}
           </div>
           <div className="ck-run-meta">
             <span>{operationLabel(item.operation)}</span>
@@ -101,8 +99,8 @@ function RunItem({ item, titles, onRevealPath }) {
   )
 }
 
-function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) {
-  const groups = groupRunItemsByTask(run, entries, titles)
+function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
+  const groups = groupRunItemsByTask(run, entries)
   if (!run?.items?.length) {
     return <div className="ck-empty">This run has no expanded items yet.</div>
   }
@@ -122,7 +120,7 @@ function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) 
             </summary>
             <div className="ck-run-items">
               {group.items.map(item => (
-                <RunItem key={item.id} item={item} titles={titles} onRevealPath={onRevealPath} />
+                <RunItem key={item.id} item={item} onRevealPath={onRevealPath} />
               ))}
             </div>
           </details>
@@ -140,8 +138,6 @@ export function ActivityDrawer({
   lastRun,
   recentRuns,
   entries,
-  titles,
-  quickJobs,
   logs,
   onClearLogs,
   onCancelRun,
@@ -167,7 +163,6 @@ export function ActivityDrawer({
   const currentProgress = runProgress(currentRun)
   const runRunning = Boolean(activeRun && activeRun.status === 'running')
   const canRetry = Boolean(currentRun && currentProgress.failed > 0 && !runRunning)
-  const quickActive = (quickJobs || []).filter(job => ['queued', 'running'].includes(job.status))
 
   function handleTabKey(event, current) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -247,16 +242,6 @@ export function ActivityDrawer({
           aria-labelledby="ck-activity-tab-current"
           hidden={tab !== 'current'}
         >
-            {quickActive.length ? (
-              <div className="ck-subcard">
-                <span className="ck-subhead">Quick editor work</span>
-                {quickActive.map(job => (
-                  <div key={job.id} className="ck-status-line" role="status" aria-live="polite">
-                    {quickStatusLabel(job)} · {operationLabel(job.operation)} · {job.title || workdocTitle(titles, job.doc_id)}
-                  </div>
-                ))}
-              </div>
-            ) : null}
             {!currentRun ? (
               <div className="ck-empty">No run yet. Create tasks and press Run tasks.</div>
             ) : (
@@ -318,7 +303,6 @@ export function ActivityDrawer({
                 <RunDetails
                   run={currentRun}
                   entries={entries}
-                  titles={titles}
                   onRevealPath={onRevealPath}
                   defaultOpen
                 />
@@ -380,7 +364,7 @@ export function ActivityDrawer({
                 {historyRun.fatal ? (
                   <div className="ck-alert" role="alert" data-kind="error">{historyRun.fatal}</div>
                 ) : null}
-                <RunDetails run={historyRun} entries={entries} titles={titles} onRevealPath={onRevealPath} />
+                <RunDetails run={historyRun} entries={entries} onRevealPath={onRevealPath} />
               </div>
             ) : null}
         </div>

@@ -3,42 +3,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { createApi } from './api.js'
 import { ActivityDrawer } from './components/ActivityDrawer.jsx'
-import { EditorView } from './components/EditorView.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { SourcePickerDialog, WebSourceDialog } from './components/SourcePickerDialog.jsx'
 import { TaskInspector } from './components/TaskInspector.jsx'
 import { TaskList } from './components/TaskList.jsx'
+import { TextToolsView } from './components/TextToolsView.jsx'
 import {
   activityBadgeLabel,
   buildBulkDestinationPatches,
   errorMessage,
   mergeLogEntries,
   nextTabId,
-  quickStatusLabel,
-  runProgress,
-  workdocTitles
+  runProgress
 } from './helpers.js'
 
-const VIEW_TABS = ['workbench', 'editor']
+const VIEW_TABS = ['workbench', 'text']
 
 export function Workbench({ ctx }) {
   const viewport = useValue(host.state.viewport)
   const api = useMemo(() => createApi(ctx), [ctx])
   const [boot, setBoot] = useState(null)
-  const [workdocs, setWorkdocs] = useState([])
   const [logs, setLogs] = useState([])
   const [connError, setConnError] = useState('')
   const [actionError, setActionError] = useState('')
   const [actionStatus, setActionStatus] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [runBusy, setRunBusy] = useState(false)
-  const [quickActive, setQuickActive] = useState(false)
+  const [textWork, setTextWork] = useState({ active: false, label: '' })
   const [resetArmed, setResetArmed] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [activeDialog, setActiveDialog] = useState('')
   const [activityOpen, setActivityOpen] = useState(false)
   const [view, setView] = useState('workbench')
-  const [editorOpenNewSignal, setEditorOpenNewSignal] = useState(0)
 
   const aliveRef = useRef(false)
   const pollBusyRef = useRef(false)
@@ -47,8 +43,10 @@ export function Workbench({ ctx }) {
   const logLinesRef = useRef([])
   const lastLogSeqRef = useRef(-1)
 
-  const handleNewTextConsumed = useCallback(() => {
-    setEditorOpenNewSignal(0)
+  const handleTextWorkChange = useCallback(next => {
+    const active = Boolean(next?.active)
+    const label = active ? String(next?.label || 'Text tools') : ''
+    setTextWork(prev => (prev.active === active && prev.label === label ? prev : { active, label }))
   }, [])
 
   const fetchLogs = useCallback(async () => {
@@ -83,7 +81,6 @@ export function Workbench({ ctx }) {
       if (!aliveRef.current) return
       setBoot(data)
       setConnError('')
-      if (Array.isArray(data.workdocs)) setWorkdocs(data.workdocs)
       let needLogs = false
       if (typeof data.log_seq === 'number') {
         if (data.log_seq < logCursorRef.current) {
@@ -103,15 +100,6 @@ export function Workbench({ ctx }) {
       pollBusyRef.current = false
     }
   }, [api, fetchLogs])
-
-  const refreshWorkdocs = useCallback(async () => {
-    try {
-      const result = await api.listWorkdocs()
-      if (aliveRef.current && Array.isArray(result?.documents)) setWorkdocs(result.documents)
-    } catch {
-      // Bootstrap polling will refresh the list when available.
-    }
-  }, [api])
 
   useEffect(() => {
     aliveRef.current = true
@@ -137,10 +125,7 @@ export function Workbench({ ctx }) {
   const activeRun = boot?.active_run || null
   const lastRun = boot?.last_run || null
   const runRunning = Boolean(activeRun && activeRun.status === 'running')
-  const bootQuickActive = Boolean(
-    (boot?.quick_jobs || []).some(job => job.status === 'queued' || job.status === 'running')
-  )
-  const fastPolling = runRunning || quickActive || bootQuickActive
+  const fastPolling = runRunning || textWork.active
   const pollMs = fastPolling ? 1500 : 4000
 
   useEffect(() => {
@@ -153,7 +138,6 @@ export function Workbench({ ctx }) {
   }, [ctx, pollMs, refreshBootstrap])
 
   const entries = useMemo(() => boot?.batch?.entries || [], [boot?.batch?.entries])
-  const docTitles = useMemo(() => workdocTitles(workdocs), [workdocs])
 
   useEffect(() => {
     const ids = new Set(entries.map(entry => entry.id))
@@ -237,12 +221,6 @@ export function Workbench({ ctx }) {
     await addTask(entry)
     setView('workbench')
     setActionStatus(`Added task with ${entry.sources.length} source${entry.sources.length === 1 ? '' : 's'}.`)
-  }
-
-  function handleEditorTaskAdded(result) {
-    if (result?.batch) updateBatch(result.batch)
-    const added = result?.added?.[0]
-    if (added) setSelectedIds(new Set([added.id]))
   }
 
   async function applyEntryPatch(entryId, patch) {
@@ -442,11 +420,6 @@ export function Workbench({ ctx }) {
     }
   }
 
-  function openWriteText() {
-    setView('editor')
-    setEditorOpenNewSignal(value => value + 1)
-  }
-
   function handleViewTabKey(event, current) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
@@ -462,10 +435,8 @@ export function Workbench({ ctx }) {
   const activeProfile = providers[activeProviderId] || {}
   const activeLabel = activeProfile.label || activeProviderId
   const keyReady = Boolean(activeProfile.api_key_present)
-  const quickJobs = boot?.quick_jobs || []
-  const activeQuickJob = quickJobs.find(job => job.status === 'queued' || job.status === 'running') || null
   const progress = runProgress(activeRun)
-  const badge = activityBadgeLabel(activeRun, lastRun, quickJobs)
+  const badge = activityBadgeLabel(activeRun, lastRun, textWork.active ? [{ status: 'running' }] : [])
   let stateText = 'Connecting…'
   let stateTone = 'warn'
   if (connError) {
@@ -479,8 +450,8 @@ export function Workbench({ ctx }) {
   } else if (runRunning) {
     stateText = `Working · ${progress.processed} of ${progress.total}`
     stateTone = 'accent'
-  } else if (quickActive || bootQuickActive) {
-    stateText = `Working · ${quickStatusLabel(activeQuickJob) || 'Quick operation'}`
+  } else if (textWork.active) {
+    stateText = `Working · ${textWork.label || 'Text tools'}`
     stateTone = 'accent'
   } else if (!keyReady) {
     stateText = 'Provider key missing'
@@ -518,18 +489,18 @@ export function Workbench({ ctx }) {
               Workbench
             </button>
             <button
-              id="ck-view-tab-editor"
+              id="ck-view-tab-text"
               type="button"
               role="tab"
-              aria-selected={view === 'editor' ? 'true' : 'false'}
-              aria-controls="ck-view-panel-editor"
-              tabIndex={view === 'editor' ? 0 : -1}
+              aria-selected={view === 'text' ? 'true' : 'false'}
+              aria-controls="ck-view-panel-text"
+              tabIndex={view === 'text' ? 0 : -1}
               className="ck-tab"
-              data-active={view === 'editor' ? 'true' : 'false'}
-              onClick={() => setView('editor')}
-              onKeyDown={event => handleViewTabKey(event, 'editor')}
+              data-active={view === 'text' ? 'true' : 'false'}
+              onClick={() => setView('text')}
+              onKeyDown={event => handleViewTabKey(event, 'text')}
             >
-              Editor
+              Text tools
             </button>
           </div>
         </div>
@@ -592,44 +563,6 @@ export function Workbench({ ctx }) {
         <div className="ck-empty">{connError ? 'Could not load the CondenseKit backend.' : 'Loading CondenseKit…'}</div>
       ) : (
         <>
-          {view === 'editor' && runRunning ? (
-            <div className="ck-run-strip" aria-live="polite">
-              <div className="ck-row ck-row-between ck-row-wrap">
-                <span>Working · {progress.summary}</span>
-                <div className="ck-row ck-row-wrap">
-                  <button type="button" className="ck-btn" data-size="small" onClick={() => setActivityOpen(true)}>
-                    Open activity
-                  </button>
-                  <button type="button" className="ck-btn" data-size="small" data-variant="danger" onClick={() => void cancelRun()} disabled={runBusy}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-              <progress className="ck-progress" max={Math.max(1, progress.total)} value={progress.processed} aria-label="Run progress" />
-            </div>
-          ) : null}
-
-          <div
-            id="ck-view-panel-editor"
-            className={`ck-view-panel${view === 'editor' ? '' : ' ck-hidden'}`}
-            role="tabpanel"
-            aria-labelledby="ck-view-tab-editor"
-            hidden={view !== 'editor'}
-          >
-            <EditorView
-              ctx={ctx}
-              api={api}
-              workdocs={workdocs}
-              setWorkdocs={setWorkdocs}
-              refreshWorkdocs={refreshWorkdocs}
-              onQuickActiveChange={setQuickActive}
-              onTaskAdded={handleEditorTaskAdded}
-              onPickFolder={requestFolder}
-              lastFolder={settings?.last_folder || ''}
-              openNewSignal={editorOpenNewSignal}
-              onNewTextConsumed={handleNewTextConsumed}
-            />
-          </div>
           <div
             id="ck-view-panel-workbench"
             className={`ck-view-panel${view === 'workbench' ? '' : ' ck-hidden'}`}
@@ -642,13 +575,11 @@ export function Workbench({ ctx }) {
               <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
               <button type="button" className="ck-btn" onClick={() => setActiveDialog('web')}>Add web page…</button>
               <button type="button" className="ck-btn" onClick={() => setActiveDialog('youtube')}>Add YouTube…</button>
-              <button type="button" className="ck-btn" onClick={openWriteText}>Write text</button>
             </div>
             <div className="ck-workbench-grid">
               <TaskList
                 entries={entries}
                 selectedIds={selectedIds}
-                titles={docTitles}
                 activeRun={activeRun}
                 lastRun={lastRun}
                 runRunning={runRunning}
@@ -666,14 +597,11 @@ export function Workbench({ ctx }) {
                 onRetryFailed={id => void retryFailed(id)}
                 onRevealPath={path => void revealPath(path)}
                 onOpenActivity={() => setActivityOpen(true)}
-                onAddAction={setActiveDialog}
-                onWriteText={openWriteText}
               />
               <TaskInspector
                 key={inspectorKey}
                 selectedEntries={selectedEntries}
                 entry={singleEntry}
-                titles={docTitles}
                 onApply={applyEntryPatch}
                 onRemove={id => void removeEntry(id)}
                 onRemoveSelected={() => void removeSelected()}
@@ -682,6 +610,15 @@ export function Workbench({ ctx }) {
                 onPickFolder={requestFolder}
               />
             </div>
+          </div>
+          <div
+            id="ck-view-panel-text"
+            className={`ck-view-panel${view === 'text' ? '' : ' ck-hidden'}`}
+            role="tabpanel"
+            aria-labelledby="ck-view-tab-text"
+            hidden={view !== 'text'}
+          >
+            <TextToolsView ctx={ctx} api={api} onStatusChange={handleTextWorkChange} />
           </div>
         </>
       )}
@@ -735,8 +672,6 @@ export function Workbench({ ctx }) {
         lastRun={lastRun}
         recentRuns={boot?.recent_runs || []}
         entries={entries}
-        titles={docTitles}
-        quickJobs={quickJobs}
         logs={logs}
         onClearLogs={clearLogs}
         onCancelRun={id => void cancelRun(id)}

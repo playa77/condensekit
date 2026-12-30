@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import threading
 import time
 import uuid
@@ -16,7 +17,9 @@ from .output import write_private_replace
 from .paths import data_dir, ensure_private_dir
 
 OPERATIONS = {"summarize", "translate", "proofread", "analyze", "research", "suggest"}
-SOURCE_KINDS = {"file", "folder", "url", "youtube", "workdoc"}
+SOURCE_KINDS = {"file", "folder", "url", "youtube"}
+
+_logger = logging.getLogger("condensekit")
 
 
 def _now() -> str:
@@ -79,10 +82,7 @@ def validate_source(source: Any) -> dict:
         if not isinstance(ref, str) or not ref.strip():
             raise ValidationError("YouTube sources need a URL or video id")
         return {"kind": "youtube", "ref": ref.strip()}
-    doc_id = source.get("doc_id")
-    if not isinstance(doc_id, str) or not doc_id:
-        raise ValidationError("Text sources need a working text id")
-    return {"kind": "workdoc", "doc_id": doc_id, "revision": source.get("revision")}
+    raise ValidationError(f"Unknown source kind: {kind}")
 
 
 def validate_entry(entry: Any) -> dict:
@@ -119,13 +119,6 @@ def validate_entry(entry: Any) -> dict:
         raise ValidationError("Deep research needs non-empty instructions")
     if operation == "research" and not destination:
         raise ValidationError("Deep research needs a destination folder")
-    if operation in {"translate", "proofread"} and any(s["kind"] == "workdoc" for s in clean_sources):
-        if len(clean_sources) != 1:
-            raise ValidationError("A text transform task contains exactly one working text")
-    if operation in {"research", "analyze", "summarize"}:
-        for source in clean_sources:
-            if source["kind"] == "workdoc" and not destination:
-                raise ValidationError("Working text tasks that write files need a destination folder")
     if operation in {"summarize", "translate", "proofread", "analyze", "research"}:
         for source in clean_sources:
             if source["kind"] in {"url", "youtube"} and not destination:
@@ -143,6 +136,27 @@ class BatchStore:
         self._current = _read(self._current_path, {"revision": 0, "entries": []})
         if not isinstance(self._current.get("entries"), list):
             self._current = {"revision": 0, "entries": []}
+        self._drop_retired_entries()
+
+    def _drop_retired_entries(self) -> None:
+        """Remove queued tasks that referenced the retired working-document source kind."""
+        entries = self._current.get("entries", [])
+        kept: list[Any] = []
+        removed = 0
+        for entry in entries:
+            sources = entry.get("sources") if isinstance(entry, dict) else None
+            has_retired = isinstance(sources, list) and any(
+                isinstance(source, dict) and source.get("kind") == "workdoc" for source in sources
+            )
+            if has_retired:
+                removed += 1
+            else:
+                kept.append(entry)
+        if not removed:
+            return
+        _logger.warning("Removed %d queued task(s) with retired working-document sources", removed)
+        self._current = {"revision": int(self._current.get("revision", 0)) + 1, "entries": kept}
+        _write(self._current_path, self._current)
 
     @property
     def revision(self) -> int:

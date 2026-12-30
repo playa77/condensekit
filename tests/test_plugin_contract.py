@@ -38,7 +38,11 @@ def test_dashboard_mount_export_backend_factory_without_legacy_router():
     paths = {route.path for route in router.routes}
     assert "/bootstrap" in paths
     assert "/batch/run" in paths
-    assert "/workdocs/{doc_id}/transform" in paths
+    assert "/text/transform" in paths
+    assert "/text/transform/{job_id}" in paths
+    assert "/text/transform/{job_id}/cancel" in paths
+    assert not any(path.startswith("/workdocs") for path in paths)
+    assert not any(path.startswith("/quick") for path in paths)
     assert "/settings/reveal" not in paths
 
 

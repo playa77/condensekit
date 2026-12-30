@@ -251,26 +251,50 @@ function cleanSources(sources) {
   }
   return result;
 }
-function sourceLabel(source) {
+function workdocTitles(workdocs) {
+  const titles = {};
+  if (!workdocs) return titles;
+  const entries = workdocs instanceof Map ? workdocs.entries() : Array.isArray(workdocs) ? workdocs.filter((doc) => doc && doc.id).map((doc) => [doc.id, doc.title]) : Object.entries(workdocs);
+  for (const [id, value] of entries) {
+    if (!id) continue;
+    titles[id] = typeof value === "string" ? value : String(value?.title || "");
+  }
+  return titles;
+}
+function workdocTitle(titles, docId, fallback = "Working text") {
+  if (!titles || !docId) return fallback;
+  if (titles instanceof Map) {
+    const value = titles.get(docId);
+    const title = typeof value === "string" ? value : value?.title;
+    return title || fallback;
+  }
+  if (typeof titles === "object") {
+    const value = titles[docId];
+    const title = typeof value === "string" ? value : value?.title;
+    return title || fallback;
+  }
+  return fallback;
+}
+function sourceLabel(source, titles) {
   if (!source) return "";
   if (source.kind === "file") return basename(source.path);
   if (source.kind === "folder") return `Folder: ${basename(source.path)}`;
   if (source.kind === "url") return source.url;
   if (source.kind === "youtube") return `YouTube: ${source.ref}`;
-  if (source.kind === "workdoc") return `Text: ${source.title || source.doc_id}`;
+  if (source.kind === "workdoc") return `Text: ${source.title || workdocTitle(titles, source.doc_id)}`;
   return String(source.kind || "source");
 }
 function basename(path) {
   const parts = String(path || "").replace(/\\/g, "/").split("/").filter(Boolean);
   return parts.length ? parts[parts.length - 1] : String(path || "");
 }
-function summarizeSources(sources) {
+function summarizeSources(sources, titles) {
   const counts = { file: 0, folder: 0, url: 0, youtube: 0, workdoc: 0 };
   const labels = [];
   const sourceList = Array.isArray(sources) ? sources : [];
   for (const source of sourceList) {
     if (source && source.kind in counts) counts[source.kind] += 1;
-    const label = sourceLabel(source);
+    const label = sourceLabel(source, titles);
     if (label) labels.push(label);
   }
   const parts = [];
@@ -281,9 +305,9 @@ function summarizeSources(sources) {
   if (counts.workdoc) parts.push(`${counts.workdoc} text${counts.workdoc === 1 ? "" : "s"}`);
   return { counts, labels, text: parts.join(" · ") || "No sources" };
 }
-function taskSourceTitle(sources) {
+function taskSourceTitle(sources, titles) {
   const list = Array.isArray(sources) ? sources : [];
-  const summary = summarizeSources(list);
+  const summary = summarizeSources(list, titles);
   const { counts } = summary;
   if (list.length === 1) return summary.labels[0] || "Source";
   if (counts.file > 1 && counts.file === list.length) return `${counts.file} files`;
@@ -291,8 +315,8 @@ function taskSourceTitle(sources) {
   if (counts.folder === 1 && counts.folder === list.length) return summary.labels[0];
   return summary.text;
 }
-function taskSourceDetail(sources) {
-  const summary = summarizeSources(sources);
+function taskSourceDetail(sources, titles) {
+  const summary = summarizeSources(sources, titles);
   return summary.labels.join(" · ");
 }
 function destinationLabel(entry) {
@@ -796,7 +820,7 @@ function runProgress(run) {
     summary: `${done} of ${total} done${failed ? ` · ${failed} failed` : ""}`
   };
 }
-function groupRunItemsByTask(run, entries = []) {
+function groupRunItemsByTask(run, entries = [], titles) {
   const byId = new Map((entries || []).map((entry) => [entry.id, entry]));
   const groups = [];
   const seen = /* @__PURE__ */ new Map();
@@ -804,7 +828,7 @@ function groupRunItemsByTask(run, entries = []) {
     const key = item.entry_id || item.id;
     if (!seen.has(key)) {
       const entry = byId.get(item.entry_id) || null;
-      const group = { entryId: item.entry_id || "", entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources) : item.source_display || "Source", items: [] };
+      const group = { entryId: item.entry_id || "", entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources, titles) : item.source_display || "Source", items: [] };
       seen.set(key, group);
       groups.push(group);
     }
@@ -1286,11 +1310,11 @@ import { useCallback as useCallback2, useEffect as useEffect7, useMemo as useMem
 import { useEffect as useEffect3, useState as useState2 } from "react";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 var ACTIVITY_TABS = ["current", "history", "log"];
-function RunItem({ item, onRevealPath }) {
+function RunItem({ item, titles, onRevealPath }) {
   return /* @__PURE__ */ jsxs2("article", { className: "ck-run-item", children: [
     /* @__PURE__ */ jsxs2("div", { className: "ck-run-item-head", children: [
       /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
-        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || item.source?.doc_id || "Source" }),
+        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || (item.source?.doc_id ? workdocTitle(titles, item.source.doc_id) : "Source") }),
         /* @__PURE__ */ jsxs2("div", { className: "ck-run-meta", children: [
           /* @__PURE__ */ jsx2("span", { children: operationLabel(item.operation) }),
           /* @__PURE__ */ jsxs2("span", { children: [
@@ -1363,8 +1387,8 @@ function RunItem({ item, onRevealPath }) {
     ] }) : null
   ] });
 }
-function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
-  const groups = groupRunItemsByTask(run, entries);
+function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) {
+  const groups = groupRunItemsByTask(run, entries, titles);
   if (!run?.items?.length) {
     return /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "This run has no expanded items yet." });
   }
@@ -1383,7 +1407,7 @@ function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, onRevealPath }, item.id)) })
+      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, titles, onRevealPath }, item.id)) })
     ] }, group.entryId || group.title);
   }) });
 }
@@ -1395,6 +1419,7 @@ function ActivityDrawer({
   lastRun,
   recentRuns,
   entries,
+  titles,
   quickJobs,
   logs,
   onClearLogs,
@@ -1486,13 +1511,14 @@ function ActivityDrawer({
               },
               id
             )) }),
-            tab === "current" ? /* @__PURE__ */ jsxs2(
+            /* @__PURE__ */ jsxs2(
               "div",
               {
                 id: "ck-activity-panel-current",
-                className: "ck-drawer-body",
+                className: `ck-drawer-body${tab === "current" ? "" : " ck-hidden"}`,
                 role: "tabpanel",
                 "aria-labelledby": "ck-activity-tab-current",
+                hidden: tab !== "current",
                 children: [
                   quickActive.length ? /* @__PURE__ */ jsxs2("div", { className: "ck-subcard", children: [
                     /* @__PURE__ */ jsx2("span", { className: "ck-subhead", children: "Quick editor work" }),
@@ -1501,7 +1527,7 @@ function ActivityDrawer({
                       " · ",
                       operationLabel(job.operation),
                       " · ",
-                      job.doc_id
+                      job.title || workdocTitle(titles, job.doc_id)
                     ] }, job.id))
                   ] }) : null,
                   !currentRun ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run yet. Create tasks and press Run tasks." }) : /* @__PURE__ */ jsxs2(Fragment2, { children: [
@@ -1584,6 +1610,7 @@ function ActivityDrawer({
                       {
                         run: currentRun,
                         entries,
+                        titles,
                         onRevealPath,
                         defaultOpen: true
                       }
@@ -1591,14 +1618,15 @@ function ActivityDrawer({
                   ] })
                 ]
               }
-            ) : null,
-            tab === "history" ? /* @__PURE__ */ jsxs2(
+            ),
+            /* @__PURE__ */ jsxs2(
               "div",
               {
                 id: "ck-activity-panel-history",
-                className: "ck-drawer-body",
+                className: `ck-drawer-body${tab === "history" ? "" : " ck-hidden"}`,
                 role: "tabpanel",
                 "aria-labelledby": "ck-activity-tab-history",
+                hidden: tab !== "history",
                 children: [
                   !recentRuns?.length ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run history yet." }) : /* @__PURE__ */ jsx2("div", { className: "ck-run-history", children: recentRuns.map((item) => /* @__PURE__ */ jsxs2("div", { className: "ck-history-row", "data-active": item.id === historyId ? "true" : "false", children: [
                     /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
@@ -1652,18 +1680,19 @@ function ActivityDrawer({
                       )
                     ] }),
                     historyRun.fatal ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: historyRun.fatal }) : null,
-                    /* @__PURE__ */ jsx2(RunDetails, { run: historyRun, entries, onRevealPath })
+                    /* @__PURE__ */ jsx2(RunDetails, { run: historyRun, entries, titles, onRevealPath })
                   ] }) : null
                 ]
               }
-            ) : null,
-            tab === "log" ? /* @__PURE__ */ jsxs2(
+            ),
+            /* @__PURE__ */ jsxs2(
               "div",
               {
                 id: "ck-activity-panel-log",
-                className: "ck-drawer-body",
+                className: `ck-drawer-body${tab === "log" ? "" : " ck-hidden"}`,
                 role: "tabpanel",
                 "aria-labelledby": "ck-activity-tab-log",
+                hidden: tab !== "log",
                 children: [
                   /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
                     /* @__PURE__ */ jsxs2("span", { className: "ck-chip", children: [
@@ -1679,7 +1708,7 @@ function ActivityDrawer({
                   ] }, line.seq)) })
                 ]
               }
-            ) : null
+            )
           ]
         }
       )
@@ -1779,7 +1808,8 @@ function EditorView({
   onTaskAdded,
   onPickFolder,
   lastFolder,
-  openNewSignal
+  openNewSignal,
+  onNewTextConsumed
 }) {
   const [selectedDocId, setSelectedDocId] = useState3("");
   const [doc, setDoc] = useState3(null);
@@ -1796,6 +1826,7 @@ function EditorView({
   const [historyDoc, setHistoryDoc] = useState3(null);
   const [historyRevId, setHistoryRevId] = useState3("");
   const [showNewText, setShowNewText] = useState3(false);
+  const [autoFocusNewText, setAutoFocusNewText] = useState3(false);
   const [applying, setApplying] = useState3(false);
   const [restoring, setRestoring] = useState3(false);
   const [copying, setCopying] = useState3(false);
@@ -1805,6 +1836,7 @@ function EditorView({
   const quickPollBusy = useRef3(false);
   const savingRef = useRef3(false);
   const selectedDocIdRef = useRef3("");
+  const seenNewSignalRef = useRef3(openNewSignal);
   useEffect4(() => {
     selectedDocIdRef.current = selectedDocId;
   }, [selectedDocId]);
@@ -1812,11 +1844,18 @@ function EditorView({
     if (!destination && lastFolder) setDestination(lastFolder);
   }, [lastFolder, destination]);
   useEffect4(() => {
-    if (openNewSignal > 0) {
-      setShowNewText(true);
-      setEditorError("");
+    if (openNewSignal <= 0) {
+      seenNewSignalRef.current = openNewSignal;
+      return;
     }
-  }, [openNewSignal]);
+    if (openNewSignal > seenNewSignalRef.current) {
+      seenNewSignalRef.current = openNewSignal;
+      setShowNewText(true);
+      setAutoFocusNewText(true);
+      setEditorError("");
+      if (onNewTextConsumed) onNewTextConsumed();
+    }
+  }, [openNewSignal, onNewTextConsumed]);
   const dirty = Boolean(doc) && editorText !== savedText;
   const quickBusy = Boolean(quickJob && (quickJob.status === "queued" || quickJob.status === "running"));
   useEffect4(() => {
@@ -1882,6 +1921,7 @@ function EditorView({
     setEditorError("");
     setEditorStatus(`Created text "${created.title}".`);
     setShowNewText(false);
+    setAutoFocusNewText(false);
     void refreshWorkdocs();
   }
   function discardEdits() {
@@ -2190,10 +2230,7 @@ function EditorView({
     setEditorError("");
     try {
       const folder = await onPickFolder();
-      if (!folder) {
-        setEditorError("Could not choose folder.");
-        return;
-      }
+      if (!folder) return;
       setDestination(folder.path);
     } catch (err) {
       setEditorError(errorMessage(err) || "Could not choose folder.");
@@ -2259,7 +2296,10 @@ function EditorView({
             type: "button",
             className: "ck-btn",
             "data-size": "small",
-            onClick: () => setShowNewText((prev) => !prev),
+            onClick: () => {
+              setAutoFocusNewText(false);
+              setShowNewText((prev) => !prev);
+            },
             disabled: quickBusy,
             children: showNewText ? "Close new text" : "New text"
           }
@@ -2277,8 +2317,11 @@ function EditorView({
         api,
         idPrefix: "ck-editor-newtext",
         onCreated: handleTextCreated,
-        onCancel: () => setShowNewText(false),
-        autoFocus: openNewSignal > 0
+        onCancel: () => {
+          setShowNewText(false);
+          setAutoFocusNewText(false);
+        },
+        autoFocus: autoFocusNewText
       }
     ) : null,
     /* @__PURE__ */ jsxs3("div", { className: "ck-editor-layout ck-editor-columns", children: [
@@ -3034,10 +3077,7 @@ function WebSourceDialog({
     setError("");
     try {
       const folder = await onPickFolder();
-      if (!folder) {
-        setError("Could not choose folder.");
-        return;
-      }
+      if (!folder) return;
       setDestination(folder.path);
       if (onPersistSetting) onPersistSetting({ last_folder: folder.path });
     } catch (err) {
@@ -3154,6 +3194,7 @@ import { jsx as jsx6, jsxs as jsxs6 } from "react/jsx-runtime";
 function TaskInspector({
   selectedEntries,
   entry,
+  titles,
   onApply,
   onRemove,
   onRemoveSelected,
@@ -3216,10 +3257,7 @@ function TaskInspector({
       setBulkBusy(true);
       try {
         const folder = await onPickFolder();
-        if (!folder) {
-          setBulkError("Could not choose folder.");
-          return;
-        }
+        if (!folder) return;
         await onBulkDestination(folder.path);
       } catch (err) {
         setBulkError(errorMessage(err));
@@ -3318,10 +3356,7 @@ function TaskInspector({
     setError("");
     try {
       const folder = await onPickFolder();
-      if (!folder) {
-        setError("Could not choose folder.");
-        return;
-      }
+      if (!folder) return;
       update({ destination: folder.path });
     } catch (err) {
       setError(errorMessage(err) || "Could not choose folder.");
@@ -3364,13 +3399,13 @@ function TaskInspector({
         ")"
       ] }),
       /* @__PURE__ */ jsx6("div", { className: "ck-source-list", children: draft.sources.map((source) => /* @__PURE__ */ jsxs6("div", { className: "ck-source-row", children: [
-        /* @__PURE__ */ jsx6("span", { className: "ck-source-text", title: source.path || source.url || source.ref || source.doc_id, children: sourceLabel(source) }),
+        /* @__PURE__ */ jsx6("span", { className: "ck-source-text", title: source.path || source.url || source.ref || sourceLabel(source, titles), children: sourceLabel(source, titles) }),
         /* @__PURE__ */ jsx6(
           "button",
           {
             type: "button",
             className: "ck-x",
-            "aria-label": `Remove source ${sourceLabel(source)}`,
+            "aria-label": `Remove source ${sourceLabel(source, titles)}`,
             disabled: draft.sources.length <= 1,
             onClick: () => update({ sources: draft.sources.filter((item) => sourceKey(item) !== sourceKey(source)) }),
             children: "×"
@@ -3440,6 +3475,7 @@ function TaskRow({
   entry,
   index,
   total,
+  titles,
   selected,
   status,
   runRunning,
@@ -3455,8 +3491,8 @@ function TaskRow({
   onRetryFailed,
   onRevealPath
 }) {
-  const title = taskSourceTitle(entry.sources);
-  const detail = taskSourceDetail(entry.sources);
+  const title = taskSourceTitle(entry.sources, titles);
+  const detail = taskSourceDetail(entry.sources, titles);
   const targetText = formatEntryTargets(entry);
   const destination = destinationLabel(entry);
   const resolvedDestination = resolvedDestinationLabel(entry);
@@ -3590,6 +3626,7 @@ import { jsx as jsx8, jsxs as jsxs8 } from "react/jsx-runtime";
 function TaskList({
   entries,
   selectedIds,
+  titles,
   activeRun,
   lastRun,
   runRunning,
@@ -3723,6 +3760,7 @@ function TaskList({
         entry,
         index,
         total: entries.length,
+        titles,
         selected: selectedIds.has(entry.id),
         status: statusInfo.get(entry.id) || taskStatusFromRun(entry, null),
         runRunning,
@@ -3791,6 +3829,9 @@ function Workbench({ ctx }) {
   const logCursorRef = useRef4(0);
   const logLinesRef = useRef4([]);
   const lastLogSeqRef = useRef4(-1);
+  const handleNewTextConsumed = useCallback2(() => {
+    setEditorOpenNewSignal(0);
+  }, []);
   const fetchLogs = useCallback2(async () => {
     if (logsBusyRef.current) return;
     logsBusyRef.current = true;
@@ -3884,6 +3925,7 @@ function Workbench({ ctx }) {
     };
   }, [ctx, pollMs, refreshBootstrap]);
   const entries = useMemo5(() => boot?.batch?.entries || [], [boot?.batch?.entries]);
+  const docTitles = useMemo5(() => workdocTitles(workdocs), [workdocs]);
   useEffect7(() => {
     const ids = new Set(entries.map((entry) => entry.id));
     setSelectedIds((prev) => {
@@ -3903,19 +3945,22 @@ function Workbench({ ctx }) {
   );
   async function requestFolder() {
     setActionError("");
+    let result;
     try {
-      const result = await ctx.files.requestFolder();
-      if (!result || !result.ok) {
-        setActionError(result?.message || result?.error || "Could not choose folder");
-        return null;
-      }
-      if (!result.folder) return null;
-      persistSetting({ last_folder: result.folder.path });
-      return result.folder;
+      result = await ctx.files.requestFolder();
     } catch (err) {
-      setActionError(errorMessage(err) || "Could not choose folder");
-      return null;
+      const message = errorMessage(err) || "Could not choose folder";
+      setActionError(message);
+      throw new Error(message);
     }
+    if (!result || !result.ok) {
+      const message = result?.message || result?.error || "Could not choose folder";
+      setActionError(message);
+      throw new Error(message);
+    }
+    if (!result.folder) return null;
+    persistSetting({ last_folder: result.folder.path });
+    return result.folder;
   }
   function updateBatch(batch) {
     if (!batch) return;
@@ -4185,6 +4230,7 @@ function Workbench({ ctx }) {
   }
   const selectedEntries = entries.filter((entry) => selectedIds.has(entry.id));
   const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
+  const inspectorKey = selectedEntries.map((entry) => entry.id).join("|") || "empty";
   const narrow = Boolean(viewport && (viewport.narrow || typeof viewport.width === "number" && viewport.width < 760));
   return /* @__PURE__ */ jsxs9("div", { className: "ck-root", "data-narrow": narrow ? "true" : "false", children: [
     /* @__PURE__ */ jsxs9("header", { className: "ck-header", children: [
@@ -4283,13 +4329,14 @@ function Workbench({ ctx }) {
         ] }),
         /* @__PURE__ */ jsx9("progress", { className: "ck-progress", max: Math.max(1, progress.total), value: progress.processed, "aria-label": "Run progress" })
       ] }) : null,
-      view === "editor" ? /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsx9(
         "div",
         {
           id: "ck-view-panel-editor",
-          className: "ck-view-panel",
+          className: `ck-view-panel${view === "editor" ? "" : " ck-hidden"}`,
           role: "tabpanel",
           "aria-labelledby": "ck-view-tab-editor",
+          hidden: view !== "editor",
           children: /* @__PURE__ */ jsx9(
             EditorView,
             {
@@ -4302,17 +4349,20 @@ function Workbench({ ctx }) {
               onTaskAdded: handleEditorTaskAdded,
               onPickFolder: requestFolder,
               lastFolder: settings?.last_folder || "",
-              openNewSignal: editorOpenNewSignal
+              openNewSignal: editorOpenNewSignal,
+              onNewTextConsumed: handleNewTextConsumed
             }
           )
         }
-      ) : /* @__PURE__ */ jsxs9(
+      ),
+      /* @__PURE__ */ jsxs9(
         "div",
         {
           id: "ck-view-panel-workbench",
-          className: "ck-view-panel",
+          className: `ck-view-panel${view === "workbench" ? "" : " ck-hidden"}`,
           role: "tabpanel",
           "aria-labelledby": "ck-view-tab-workbench",
+          hidden: view !== "workbench",
           children: [
             /* @__PURE__ */ jsxs9("div", { className: "ck-add-toolbar", role: "toolbar", "aria-label": "Add to tasks", children: [
               /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("files"), children: "Add files…" }),
@@ -4327,6 +4377,7 @@ function Workbench({ ctx }) {
                 {
                   entries,
                   selectedIds,
+                  titles: docTitles,
                   activeRun,
                   lastRun,
                   runRunning,
@@ -4353,13 +4404,15 @@ function Workbench({ ctx }) {
                 {
                   selectedEntries,
                   entry: singleEntry,
+                  titles: docTitles,
                   onApply: applyEntryPatch,
                   onRemove: (id) => void removeEntry(id),
                   onRemoveSelected: () => void removeSelected(),
                   onBulkOperation: applyBulkOperation,
                   onBulkDestination: bulkSetDestination,
                   onPickFolder: requestFolder
-                }
+                },
+                inspectorKey
               )
             ] })
           ]
@@ -4418,6 +4471,7 @@ function Workbench({ ctx }) {
         lastRun,
         recentRuns: boot?.recent_runs || [],
         entries,
+        titles: docTitles,
         quickJobs,
         logs,
         onClearLogs: clearLogs,
@@ -4608,7 +4662,7 @@ textarea.ck-input{resize:vertical}
 .ck-proposed .ck-textarea-code{min-height:130px}
 .ck-history .ck-textarea-code{min-height:120px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
-.ck-hidden{display:none}
+.ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
   display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
   background:var(--ui-bg-chrome,var(--ui-bg-editor))}

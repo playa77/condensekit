@@ -19,6 +19,7 @@ import { OperationFields } from './OperationFields.jsx'
 export function TaskInspector({
   selectedEntries,
   entry,
+  titles,
   onApply,
   onRemove,
   onRemoveSelected,
@@ -90,10 +91,7 @@ export function TaskInspector({
       setBulkBusy(true)
       try {
         const folder = await onPickFolder()
-        if (!folder) {
-          setBulkError('Could not choose folder.')
-          return
-        }
+        if (!folder) return
         await onBulkDestination(folder.path)
       } catch (err) {
         setBulkError(errorMessage(err))
@@ -200,10 +198,7 @@ export function TaskInspector({
     setError('')
     try {
       const folder = await onPickFolder()
-      if (!folder) {
-        setError('Could not choose folder.')
-        return
-      }
+      if (!folder) return
       update({ destination: folder.path })
     } catch (err) {
       setError(errorMessage(err) || 'Could not choose folder.')
@@ -245,13 +240,13 @@ export function TaskInspector({
         <div className="ck-source-list">
           {draft.sources.map(source => (
             <div key={sourceKey(source)} className="ck-source-row">
-              <span className="ck-source-text" title={source.path || source.url || source.ref || source.doc_id}>
-                {sourceLabel(source)}
+              <span className="ck-source-text" title={source.path || source.url || source.ref || sourceLabel(source, titles)}>
+                {sourceLabel(source, titles)}
               </span>
               <button
                 type="button"
                 className="ck-x"
-                aria-label={`Remove source ${sourceLabel(source)}`}
+                aria-label={`Remove source ${sourceLabel(source, titles)}`}
                 disabled={draft.sources.length <= 1}
                 onClick={() => update({ sources: draft.sources.filter(item => sourceKey(item) !== sourceKey(source)) })}
               >

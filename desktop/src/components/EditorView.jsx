@@ -105,7 +105,8 @@ export function EditorView({
   onTaskAdded,
   onPickFolder,
   lastFolder,
-  openNewSignal
+  openNewSignal,
+  onNewTextConsumed
 }) {
   const [selectedDocId, setSelectedDocId] = useState('')
   const [doc, setDoc] = useState(null)
@@ -122,6 +123,7 @@ export function EditorView({
   const [historyDoc, setHistoryDoc] = useState(null)
   const [historyRevId, setHistoryRevId] = useState('')
   const [showNewText, setShowNewText] = useState(false)
+  const [autoFocusNewText, setAutoFocusNewText] = useState(false)
   const [applying, setApplying] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [copying, setCopying] = useState(false)
@@ -132,6 +134,7 @@ export function EditorView({
   const quickPollBusy = useRef(false)
   const savingRef = useRef(false)
   const selectedDocIdRef = useRef('')
+  const seenNewSignalRef = useRef(openNewSignal)
 
   useEffect(() => {
     selectedDocIdRef.current = selectedDocId
@@ -142,11 +145,18 @@ export function EditorView({
   }, [lastFolder, destination])
 
   useEffect(() => {
-    if (openNewSignal > 0) {
-      setShowNewText(true)
-      setEditorError('')
+    if (openNewSignal <= 0) {
+      seenNewSignalRef.current = openNewSignal
+      return
     }
-  }, [openNewSignal])
+    if (openNewSignal > seenNewSignalRef.current) {
+      seenNewSignalRef.current = openNewSignal
+      setShowNewText(true)
+      setAutoFocusNewText(true)
+      setEditorError('')
+      if (onNewTextConsumed) onNewTextConsumed()
+    }
+  }, [openNewSignal, onNewTextConsumed])
 
   const dirty = Boolean(doc) && editorText !== savedText
   const quickBusy = Boolean(quickJob && (quickJob.status === 'queued' || quickJob.status === 'running'))
@@ -217,6 +227,7 @@ export function EditorView({
     setEditorError('')
     setEditorStatus(`Created text "${created.title}".`)
     setShowNewText(false)
+    setAutoFocusNewText(false)
     void refreshWorkdocs()
   }
 
@@ -541,10 +552,7 @@ export function EditorView({
     setEditorError('')
     try {
       const folder = await onPickFolder()
-      if (!folder) {
-        setEditorError('Could not choose folder.')
-        return
-      }
+      if (!folder) return
       setDestination(folder.path)
     } catch (err) {
       setEditorError(errorMessage(err) || 'Could not choose folder.')
@@ -611,7 +619,10 @@ export function EditorView({
             type="button"
             className="ck-btn"
             data-size="small"
-            onClick={() => setShowNewText(prev => !prev)}
+            onClick={() => {
+              setAutoFocusNewText(false)
+              setShowNewText(prev => !prev)
+            }}
             disabled={quickBusy}
           >
             {showNewText ? 'Close new text' : 'New text'}
@@ -642,8 +653,11 @@ export function EditorView({
           api={api}
           idPrefix="ck-editor-newtext"
           onCreated={handleTextCreated}
-          onCancel={() => setShowNewText(false)}
-          autoFocus={openNewSignal > 0}
+          onCancel={() => {
+            setShowNewText(false)
+            setAutoFocusNewText(false)
+          }}
+          autoFocus={autoFocusNewText}
         />
       ) : null}
       <div className="ck-editor-layout ck-editor-columns">

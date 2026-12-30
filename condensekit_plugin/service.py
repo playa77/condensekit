@@ -204,7 +204,7 @@ class Service:
                 needs_model = True
         provider = self.provider_settings(config)
         if needs_model and provider is None:
-            raise ValidationError("Configure an API key for the active provider before this batch")
+            raise ValidationError("Configure an API key for the active provider before this run")
         runtime = copy.deepcopy(config)
         destination = str(next((e.get("destination") for e in entries if e.get("destination")), ""))
         if destination and not Path(destination).is_dir():

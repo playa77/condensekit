@@ -181,7 +181,11 @@ def _terminate_group(proc: subprocess.Popen) -> None:
 
 def minimal_profile_env(profile_home: Path | str | None = None) -> dict[str, str]:
     """Build a scrubbed child environment for the serving Hermes profile."""
-    env = {name: os.environ[name] for name in RUNTIME_ENV_ALLOWLIST if name in os.environ}
+    env = {
+        name: os.environ[name]
+        for name in RUNTIME_ENV_ALLOWLIST
+        if name in os.environ and name != "HERMES_HOME"
+    }
     if profile_home is not None and str(profile_home):
         env["HERMES_HOME"] = str(profile_home)
     for name in APPROVAL_BYPASS_ENV:

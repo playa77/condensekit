@@ -36,7 +36,8 @@ import {
   tabTrapTarget,
   taskSourceDetail,
   taskSourceTitle,
-  taskStatusFromRun
+  taskStatusFromRun,
+  workdocTitles
 } from '../../desktop/src/helpers.js'
 
 test('eligible source files exclude generated outputs and non-source extensions', () => {
@@ -430,6 +431,34 @@ test('source summary naming and destination labels use plain language', () => {
   assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }] }), 'Same folder as the source')
   assert.equal(destinationLabel({ sources: [{ kind: 'url', url: 'https://example.com' }] }), 'Not set')
   assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }], destination: '/tmp/out' }), '/tmp/out')
+})
+
+test('working text sources resolve titles and never expose internal doc ids', () => {
+  const titles = workdocTitles([
+    { id: 'wd_1', title: 'Draft' },
+    { id: 'wd_2', title: '' }
+  ])
+  assert.deepEqual(titles, { wd_1: 'Draft', wd_2: '' })
+  assert.deepEqual(workdocTitles(new Map([['wd_1', 'Draft']])), { wd_1: 'Draft' })
+  assert.deepEqual(workdocTitles({ wd_1: { title: 'Draft' } }), { wd_1: 'Draft' })
+
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, titles), 'Text: Draft')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1', title: 'Notes' }, titles), 'Text: Notes')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_missing' }, titles), 'Text: Working text')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }), 'Text: Working text')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, new Map([['wd_1', 'Mapped']])), 'Text: Mapped')
+  assert.equal(summarizeSources([{ kind: 'workdoc', doc_id: 'wd_1' }], titles).labels[0], 'Text: Draft')
+  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
+  assert.equal(taskSourceDetail([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
+  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_deleted' }], titles), 'Text: Working text')
+  assert.ok(!sourceLabel({ kind: 'workdoc', doc_id: 'wd_secret' }, titles).includes('wd_secret'))
+
+  const groups = groupRunItemsByTask(
+    { items: [{ id: 'i1', entry_id: 'e1', operation: 'summarize', status: 'ok' }] },
+    [{ id: 'e1', operation: 'summarize', sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }],
+    titles
+  )
+  assert.equal(groups[0].title, 'Text: Draft')
 })
 
 test('task drafts and bulk payloads validate through the shared entry builder', () => {

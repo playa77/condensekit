@@ -275,13 +275,43 @@ export function cleanSources(sources) {
   return result
 }
 
-export function sourceLabel(source) {
+export function workdocTitles(workdocs) {
+  const titles = {}
+  if (!workdocs) return titles
+  const entries = workdocs instanceof Map
+    ? workdocs.entries()
+    : Array.isArray(workdocs)
+      ? workdocs.filter(doc => doc && doc.id).map(doc => [doc.id, doc.title])
+      : Object.entries(workdocs)
+  for (const [id, value] of entries) {
+    if (!id) continue
+    titles[id] = typeof value === 'string' ? value : String(value?.title || '')
+  }
+  return titles
+}
+
+export function workdocTitle(titles, docId, fallback = 'Working text') {
+  if (!titles || !docId) return fallback
+  if (titles instanceof Map) {
+    const value = titles.get(docId)
+    const title = typeof value === 'string' ? value : value?.title
+    return title || fallback
+  }
+  if (typeof titles === 'object') {
+    const value = titles[docId]
+    const title = typeof value === 'string' ? value : value?.title
+    return title || fallback
+  }
+  return fallback
+}
+
+export function sourceLabel(source, titles) {
   if (!source) return ''
   if (source.kind === 'file') return basename(source.path)
   if (source.kind === 'folder') return `Folder: ${basename(source.path)}`
   if (source.kind === 'url') return source.url
   if (source.kind === 'youtube') return `YouTube: ${source.ref}`
-  if (source.kind === 'workdoc') return `Text: ${source.title || source.doc_id}`
+  if (source.kind === 'workdoc') return `Text: ${source.title || workdocTitle(titles, source.doc_id)}`
   return String(source.kind || 'source')
 }
 
@@ -290,13 +320,13 @@ export function basename(path) {
   return parts.length ? parts[parts.length - 1] : String(path || '')
 }
 
-export function summarizeSources(sources) {
+export function summarizeSources(sources, titles) {
   const counts = { file: 0, folder: 0, url: 0, youtube: 0, workdoc: 0 }
   const labels = []
   const sourceList = Array.isArray(sources) ? sources : []
   for (const source of sourceList) {
     if (source && source.kind in counts) counts[source.kind] += 1
-    const label = sourceLabel(source)
+    const label = sourceLabel(source, titles)
     if (label) labels.push(label)
   }
   const parts = []
@@ -308,9 +338,9 @@ export function summarizeSources(sources) {
   return { counts, labels, text: parts.join(' · ') || 'No sources' }
 }
 
-export function taskSourceTitle(sources) {
+export function taskSourceTitle(sources, titles) {
   const list = Array.isArray(sources) ? sources : []
-  const summary = summarizeSources(list)
+  const summary = summarizeSources(list, titles)
   const { counts } = summary
   if (list.length === 1) return summary.labels[0] || 'Source'
   if (counts.file > 1 && counts.file === list.length) return `${counts.file} files`
@@ -319,8 +349,8 @@ export function taskSourceTitle(sources) {
   return summary.text
 }
 
-export function taskSourceDetail(sources) {
-  const summary = summarizeSources(sources)
+export function taskSourceDetail(sources, titles) {
+  const summary = summarizeSources(sources, titles)
   return summary.labels.join(' · ')
 }
 
@@ -888,7 +918,7 @@ export function runProgress(run) {
   }
 }
 
-export function groupRunItemsByTask(run, entries = []) {
+export function groupRunItemsByTask(run, entries = [], titles) {
   const byId = new Map((entries || []).map(entry => [entry.id, entry]))
   const groups = []
   const seen = new Map()
@@ -896,7 +926,7 @@ export function groupRunItemsByTask(run, entries = []) {
     const key = item.entry_id || item.id
     if (!seen.has(key)) {
       const entry = byId.get(item.entry_id) || null
-      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources) : (item.source_display || 'Source'), items: [] }
+      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources, titles) : (item.source_display || 'Source'), items: [] }
       seen.set(key, group)
       groups.push(group)
     }

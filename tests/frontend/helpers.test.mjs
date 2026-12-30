@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  FOCUSABLE_SELECTOR,
   ValidationError,
   activityBadgeLabel,
   buildBatchEntry,
@@ -20,15 +21,19 @@ import {
   isEligibleSourceFile,
   joinFolderPath,
   mergeLogEntries,
+  nextTabId,
   operationLabel,
+  outputLabel,
   parseApiError,
   parseUrlList,
   parseWordTarget,
   parseYouTubeList,
   quickStatusLabel,
+  resolvedDestinationLabel,
   runProgress,
   sourceLabel,
   summarizeSources,
+  tabTrapTarget,
   taskSourceDetail,
   taskSourceTitle,
   taskStatusFromRun
@@ -480,4 +485,108 @@ test('task drafts and bulk payloads validate through the shared entry builder', 
   assert.throws(() => buildOperationPatch(workdocEntry, 'translate'), ValidationError)
   // Working text summarize without a destination is not valid for bulk apply.
   assert.deepEqual(bulkOperationOptions([workdocEntry]), ['suggest'])
+})
+
+test('terminology uses plain working text wording', () => {
+  assert.throws(
+    () => buildBatchEntry({ urlText: 'https://example.com/page', operation: 'analyze' }),
+    /Web, YouTube, and working text analysis jobs need a destination folder/
+  )
+  assert.throws(
+    () => buildBatchEntry({ sources: [{ kind: 'workdoc' }], operation: 'suggest' }),
+    /Working text source needs a doc_id/
+  )
+  assert.equal(outputLabel('workdoc:wd_123:rv_9'), 'Working text revision')
+  assert.equal(outputLabel('workdoc:wd_123'), 'Working text revision')
+  assert.equal(outputLabel('/tmp/out/report.md'), '/tmp/out/report.md')
+})
+
+test('resolved destination label resolves default local destinations', () => {
+  assert.equal(resolvedDestinationLabel(null), '')
+  assert.equal(resolvedDestinationLabel({}), '')
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [{ kind: 'file', path: '/tmp/docs/a.md' }],
+      destination: '/tmp/out'
+    }),
+    '/tmp/out'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'file', path: '/tmp/docs/a.md' }] }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'file', path: '/tmp/docs/b.md' }
+      ]
+    }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/a/x.md' },
+        { kind: 'file', path: '/tmp/b/y.md' }
+      ]
+    }),
+    '/tmp/a · /tmp/b'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'folder', path: '/tmp/docs/' }] }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'folder', path: '/tmp/docs' }
+      ]
+    }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'url', url: 'https://example.com' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'youtube', ref: 'dQw4w9WgXcQ' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'url', url: 'https://example.com' }
+      ]
+    }),
+    ''
+  )
+})
+
+test('tab helpers cycle, wrap and trap keyboard focus', () => {
+  const views = ['workbench', 'editor']
+  assert.equal(nextTabId('workbench', views, 'ArrowRight'), 'editor')
+  assert.equal(nextTabId('editor', views, 'ArrowRight'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'ArrowLeft'), 'editor')
+  assert.equal(nextTabId('editor', views, 'ArrowLeft'), 'workbench')
+  assert.equal(nextTabId('editor', views, 'Home'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'End'), 'editor')
+  assert.equal(nextTabId('editor', views, 'Enter'), 'editor')
+
+  assert.equal(tabTrapTarget(0, 3, true), 2)
+  assert.equal(tabTrapTarget(2, 3, false), 0)
+  assert.equal(tabTrapTarget(1, 3, false), -1)
+  assert.equal(tabTrapTarget(1, 3, true), -1)
+  assert.equal(tabTrapTarget(-1, 3, false), 0)
+  assert.equal(tabTrapTarget(-1, 3, true), 2)
+  assert.equal(tabTrapTarget(0, 0, false), -1)
+  assert.match(FOCUSABLE_SELECTOR, /summary/)
+  assert.match(FOCUSABLE_SELECTOR, /\[href\]/)
+  assert.match(FOCUSABLE_SELECTOR, /\[tabindex\]/)
 })

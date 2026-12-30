@@ -13,9 +13,12 @@ import {
   buildBulkDestinationPatches,
   errorMessage,
   mergeLogEntries,
+  nextTabId,
   quickStatusLabel,
   runProgress
 } from './helpers.js'
+
+const VIEW_TABS = ['workbench', 'editor']
 
 export function Workbench({ ctx }) {
   const viewport = useValue(host.state.viewport)
@@ -156,9 +159,15 @@ export function Workbench({ ctx }) {
 
   const persistSetting = useCallback(
     patch => {
-      void api.saveSettings(patch).catch(() => {
-        // Selection persistence is best-effort; a later Settings save will not reset it.
-      })
+      void api
+        .saveSettings(patch)
+        .then(saved => {
+          if (!saved || typeof saved !== 'object') return
+          setBoot(prev => (prev ? { ...prev, settings: saved } : prev))
+        })
+        .catch(() => {
+          // Selection persistence is best-effort; a later Settings save will not reset it.
+        })
     },
     [api]
   )
@@ -429,6 +438,15 @@ export function Workbench({ ctx }) {
     setEditorOpenNewSignal(value => value + 1)
   }
 
+  function handleViewTabKey(event, current) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const next = nextTabId(current, VIEW_TABS, event.key)
+    setView(next)
+    const el = document.getElementById(`ck-view-tab-${next}`)
+    if (el) el.focus()
+  }
+
   const settings = boot?.settings || null
   const providers = settings?.providers || {}
   const activeProviderId = settings?.active_provider || 'openrouter'
@@ -450,7 +468,7 @@ export function Workbench({ ctx }) {
     stateText = 'Configuration error'
     stateTone = 'error'
   } else if (runRunning) {
-    stateText = `Working · ${progress.processed}/${progress.total}`
+    stateText = `Working · ${progress.processed} of ${progress.total}`
     stateTone = 'accent'
   } else if (quickActive || bootQuickActive) {
     stateText = `Working · ${quickStatusLabel(activeQuickJob) || 'Quick operation'}`
@@ -476,22 +494,30 @@ export function Workbench({ ctx }) {
           </div>
           <div className="ck-view-tabs" role="tablist" aria-label="Condense views">
             <button
+              id="ck-view-tab-workbench"
               type="button"
               role="tab"
               aria-selected={view === 'workbench' ? 'true' : 'false'}
+              aria-controls="ck-view-panel-workbench"
+              tabIndex={view === 'workbench' ? 0 : -1}
               className="ck-tab"
               data-active={view === 'workbench' ? 'true' : 'false'}
               onClick={() => setView('workbench')}
+              onKeyDown={event => handleViewTabKey(event, 'workbench')}
             >
               Workbench
             </button>
             <button
+              id="ck-view-tab-editor"
               type="button"
               role="tab"
               aria-selected={view === 'editor' ? 'true' : 'false'}
+              aria-controls="ck-view-panel-editor"
+              tabIndex={view === 'editor' ? 0 : -1}
               className="ck-tab"
               data-active={view === 'editor' ? 'true' : 'false'}
               onClick={() => setView('editor')}
+              onKeyDown={event => handleViewTabKey(event, 'editor')}
             >
               Editor
             </button>
@@ -574,20 +600,32 @@ export function Workbench({ ctx }) {
           ) : null}
 
           {view === 'editor' ? (
-            <EditorView
-              ctx={ctx}
-              api={api}
-              workdocs={workdocs}
-              setWorkdocs={setWorkdocs}
-              refreshWorkdocs={refreshWorkdocs}
-              onQuickActiveChange={setQuickActive}
-              onTaskAdded={handleEditorTaskAdded}
-              onPickFolder={requestFolder}
-              lastFolder={settings?.last_folder || ''}
-              openNewSignal={editorOpenNewSignal}
-            />
+            <div
+              id="ck-view-panel-editor"
+              className="ck-view-panel"
+              role="tabpanel"
+              aria-labelledby="ck-view-tab-editor"
+            >
+              <EditorView
+                ctx={ctx}
+                api={api}
+                workdocs={workdocs}
+                setWorkdocs={setWorkdocs}
+                refreshWorkdocs={refreshWorkdocs}
+                onQuickActiveChange={setQuickActive}
+                onTaskAdded={handleEditorTaskAdded}
+                onPickFolder={requestFolder}
+                lastFolder={settings?.last_folder || ''}
+                openNewSignal={editorOpenNewSignal}
+              />
+            </div>
           ) : (
-            <>
+            <div
+              id="ck-view-panel-workbench"
+              className="ck-view-panel"
+              role="tabpanel"
+              aria-labelledby="ck-view-tab-workbench"
+            >
               <div className="ck-add-toolbar" role="toolbar" aria-label="Add to tasks">
                 <button type="button" className="ck-btn" onClick={() => setActiveDialog('files')}>Add files…</button>
                 <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
@@ -630,7 +668,7 @@ export function Workbench({ ctx }) {
                   onPickFolder={requestFolder}
                 />
               </div>
-            </>
+            </div>
           )}
         </>
       )}

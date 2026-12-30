@@ -3,7 +3,9 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.5] — 2026-12-30
+
+UX corrections removing the Editor and working-document system, restoring stateless Text tools, completing all add dialogs and keeping one add-action region.
 
 ### Removed
 

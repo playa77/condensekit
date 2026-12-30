@@ -128,3 +128,42 @@ def test_client_auth_error_is_not_retried():
     with pytest.raises(ModelAuthError):
         # Constructor validation makes a missing key an auth error without network.
         ChatClient(ProviderSettings("openrouter", "http://127.0.0.1:1/v1", "", "a/model")).complete("s", "u")
+
+
+def test_translate_auto_uses_prompt_direction_rule_and_optional_lowercase(monkeypatch):
+    systems = []
+
+    def fake(self, system, user):
+        systems.append(system)
+        return "HALLO **WELT** [LINK](HTTPS://EXAMPLE.TEST)"
+
+    monkeypatch.setattr(ChatClient, "complete", fake)
+    de = engine.translate(
+        "Der Hund ist nicht mit dem Mann und die Frau ist auch hier.",
+        "auto", provider(), lowercase=True,
+    )
+    assert de.content == "hallo **welt** [link](https://example.test)"
+    assert de.direction == "de→en"
+    assert "primarily German" in systems[-1]
+    assert "primarily English" in systems[-1]
+    assert "any other language" in systems[-1]
+    en = engine.translate("The dog is not with the man and the woman is here too.", "auto", provider())
+    assert en.direction == "en→de"
+    assert en.content.startswith("HALLO")
+    other = engine.translate(
+        "Le chat est sur la table avec beaucoup fromage et pain.",
+        "auto", provider(), lowercase=True,
+    )
+    assert other.direction == "auto→en"
+    assert other.content == "hallo **welt** [link](https://example.test)"
+    mixed = engine.translate("Der dog ist not with die woman und the man.", "auto", provider())
+    assert mixed.direction.endswith("→en")
+
+
+def test_proofread_prompt_preserves_original_casing(monkeypatch):
+    systems = []
+    monkeypatch.setattr(ChatClient, "complete", lambda self, system, user: systems.append(system) or "Corrected Casing.")
+    result = engine.proofread("corected Casing", provider())
+    assert result.content == "Corrected Casing."
+    assert "original casing" in systems[0]
+    assert "Do not rephrase" in systems[0]

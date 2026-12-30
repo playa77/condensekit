@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
-from .errors import BusyError, CondenseError, RevisionConflict, ValidationError
+from .errors import BusyError, CondenseError, ValidationError
 from .service import ServiceRegistry
 
 
@@ -16,8 +16,6 @@ def _call(fn: Callable[[], Any]) -> Any:
         return fn()
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RevisionConflict as exc:
-        raise HTTPException(status_code=409, detail={"message": str(exc), "head_rev": exc.head}) from exc
     except BusyError as exc:
         raise HTTPException(status_code=409, detail={"message": str(exc), "code": "busy"}) from exc
     except CondenseError as exc:
@@ -120,70 +118,17 @@ def build_router(dashboard_services: Any) -> APIRouter:
             return {"lines": svc.logs(after, limit), "next": svc.bootstrap()["log_seq"]}
         return _call(action)
 
-    @router.get("/workdocs")
-    def list_workdocs() -> dict:
-        return _call(lambda: {"documents": service().work_store.list_documents()})
+    @router.post("/text/transform")
+    def start_text_transform(body: dict = Body(...)) -> dict:
+        return _call(lambda: service().text_tools.submit(body.get("text"), body.get("action")))
 
-    @router.post("/workdocs")
-    def create_workdoc(body: dict = Body(...)) -> dict:
-        return _call(lambda: service().create_workdoc(body))
+    @router.get("/text/transform/{job_id}")
+    def get_text_transform(job_id: str) -> dict:
+        return _call(lambda: service().text_tools.get(job_id))
 
-    @router.get("/workdocs/{doc_id}")
-    def get_workdoc(doc_id: str, revision: str | None = Query(None)) -> dict:
-        return _call(lambda: service().work_store.get(doc_id, revision))
-
-    @router.put("/workdocs/{doc_id}")
-    def save_workdoc(doc_id: str, body: dict = Body(...)) -> dict:
-        def action():
-            text = body.get("text")
-            parent = body.get("parent")
-            if not isinstance(text, str) or not isinstance(parent, str):
-                raise ValidationError("Saving needs text and parent revision")
-            return service().work_store.save(
-                doc_id, text=text, parent=parent,
-                operation=str(body.get("operation", "edit")), meta=body.get("meta") or {},
-            )
-        return _call(action)
-
-    @router.post("/workdocs/{doc_id}/apply")
-    def apply_proposed(doc_id: str, body: dict = Body(...)) -> dict:
-        def action():
-            result_rev = body.get("result_rev")
-            parent = body.get("parent")
-            if not isinstance(result_rev, str) or not isinstance(parent, str):
-                raise ValidationError("Applying needs result_rev and parent")
-            return service().work_store.replace_head_from(
-                doc_id, source_rev=result_rev, parent=parent, operation="apply",
-                meta={"result_rev": result_rev},
-            )
-        return _call(action)
-
-    @router.post("/workdocs/{doc_id}/transform")
-    def transform_workdoc(doc_id: str, body: dict = Body(...)) -> dict:
-        def action():
-            parent = body.get("parent")
-            operation = body.get("operation")
-            if not isinstance(parent, str) or operation not in {"translate", "proofread"}:
-                raise ValidationError("Transform needs parent and operation translate|proofread")
-            return service().quick.submit(
-                doc_id, parent_rev=parent, operation=operation, target=str(body.get("target", "auto")),
-            )
-        return _call(action)
-
-    @router.delete("/workdocs/{doc_id}")
-    def delete_workdoc(doc_id: str) -> dict:
-        def action():
-            service().work_store.delete(doc_id)
-            return {"ok": True}
-        return _call(action)
-
-    @router.get("/quick/{job_id}")
-    def get_quick_job(job_id: str) -> dict:
-        return _call(lambda: service().quick.get(job_id))
-
-    @router.post("/quick/{job_id}/cancel")
-    def cancel_quick_job(job_id: str) -> dict:
-        return _call(lambda: service().quick.cancel(job_id))
+    @router.post("/text/transform/{job_id}/cancel")
+    def cancel_text_transform(job_id: str) -> dict:
+        return _call(lambda: service().text_tools.cancel(job_id))
 
     @router.get("/status")
     def status() -> dict:

@@ -33,15 +33,8 @@ export function createApi(ctx) {
     cancelRun: id => request(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     retryFailed: id => request(`/runs/${encodeURIComponent(id)}/retry-failed`, { method: 'POST' }),
     getLogs: (after, limit = 300) => request(`/logs?after=${encodeURIComponent(after)}&limit=${encodeURIComponent(limit)}`),
-    listWorkdocs: () => request('/workdocs'),
-    createWorkdoc: body => request('/workdocs', { method: 'POST', body }),
-    deleteWorkdoc: id => request(`/workdocs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    getWorkdoc: (id, revision) =>
-      request(`/workdocs/${encodeURIComponent(id)}${revision ? `?revision=${encodeURIComponent(revision)}` : ''}`),
-    saveWorkdoc: (id, body) => request(`/workdocs/${encodeURIComponent(id)}`, { method: 'PUT', body }),
-    transformWorkdoc: (id, body) => request(`/workdocs/${encodeURIComponent(id)}/transform`, { method: 'POST', body }),
-    applyWorkdoc: (id, body) => request(`/workdocs/${encodeURIComponent(id)}/apply`, { method: 'POST', body }),
-    getQuickJob: id => request(`/quick/${encodeURIComponent(id)}`),
-    cancelQuickJob: id => request(`/quick/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+    startTextTransform: (text, action) => request('/text/transform', { method: 'POST', body: { text, action } }),
+    getTextTransform: id => request(`/text/transform/${encodeURIComponent(id)}`),
+    cancelTextTransform: id => request(`/text/transform/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
   }
 }

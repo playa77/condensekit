@@ -1,6 +1,6 @@
 # ADR 0004: Hermes SDK services and the integrated workbench
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0005](0005-remove-editor-and-stateless-text-tools.md)
 - Date: 2026-12-30
 - Requirement links: PRD FR-22, FR-26, FR-27, FR-32, E-030, E-031
 - Plan: CondenseKit implementation plan, `todos.md` (sections 3.1–3.3 and 4.5)
@@ -63,3 +63,13 @@ rather than an integrated task workspace.
 - The legacy `~/.config/condensekit/config.json` is not used after migration.
 - Runtime batch, workdoc, log and research data remain in their existing local
   XDG/plugin-data locations to avoid a data migration.
+
+## Amendment (ADR 0005)
+
+The Workbench has two top-level tabs, **Workbench** and **Text tools**, and no
+Editor. The disk-backed working-document system is removed. **Text tools**
+provides stateless in-memory **English<-->German** and **Properly** transforms
+with cancellation and no disk state. Every add dialog (files, folder, web and
+YouTube) exposes the same operation, operation-specific fields and output
+folder controls, and the Add to tasks toolbar is the single add-action region.
+Legacy `workdocs/` files remain untouched and are no longer read or written.

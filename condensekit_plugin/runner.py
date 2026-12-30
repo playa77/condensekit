@@ -18,7 +18,7 @@ from .acquisition import capture_text, fetch_web, fetch_youtube
 from .batch_store import BatchStore
 from .config import ConfigStore
 from .engine import (
-    detect_language,
+    auto_translation_target,
     proofread,
     suggest_topics,
     summarize,
@@ -50,12 +50,10 @@ from .naming import (
     is_source_name,
     kebab_slug,
     research_output,
-    sanitize_title,
     transform_output,
 )
-from .output import allocate_daily_write, write_new
+from .output import write_new
 from .paths import data_dir, ensure_private_dir, research_dir
-from .workspace import WorkStore
 
 _logger = logging.getLogger("condensekit")
 
@@ -66,28 +64,25 @@ def _now() -> str:
 
 @dataclass
 class PreparedSource:
-    kind: str  # file | capture | paste
+    kind: str  # file | capture
     display: str
     stem: str
     text: str
     source_kind_for_count: str
     folder: Path
     source_path: Path | None
-    workdoc_id: str | None = None
 
 
 class BatchRunner:
     def __init__(
         self,
         store: BatchStore,
-        work_store: WorkStore,
         config_store: ConfigStore,
         *,
         on_change: Callable[[dict], None] | None = None,
         child_env: Callable[[], dict[str, str]] | None = None,
     ) -> None:
         self.store = store
-        self.work_store = work_store
         self.config_store = config_store
         self.on_change = on_change
         self.child_env = child_env
@@ -295,7 +290,7 @@ class BatchRunner:
                             "instructions": entry.get("instructions", ""),
                             "destination": entry.get("destination"),
                             "source": expanded,
-                            "source_display": expanded.get("display") or expanded.get("path") or expanded.get("url") or expanded.get("ref") or expanded.get("doc_id", "source"),
+                            "source_display": expanded.get("display") or expanded.get("path") or expanded.get("url") or expanded.get("ref") or "source",
                             "batched": research_source_count > 1,
                             "status": "queued",
                             "message": "",
@@ -341,20 +336,7 @@ class BatchRunner:
             return [{"kind": "url", "url": source["url"], "display": source["url"]}]
         if kind == "youtube":
             return [{"kind": "youtube", "ref": source["ref"], "display": source["ref"]}]
-        doc_id = source["doc_id"]
-        try:
-            doc = self.work_store.get(doc_id, source.get("revision"))
-            return [
-                {
-                    "kind": "workdoc",
-                    "doc_id": doc_id,
-                    "revision": doc["revision"]["id"],
-                    "title": doc["title"],
-                    "display": doc["title"],
-                }
-            ]
-        except CondenseError as exc:
-            return [{"kind": "workdoc", "doc_id": doc_id, "display": doc_id, "_error": str(exc)}]
+        raise ValidationError(f"Unsupported source kind: {kind}")
 
     @staticmethod
     def _steps_for(entry: dict) -> list[str]:
@@ -385,7 +367,7 @@ class BatchRunner:
         elif source["kind"] == "youtube":
             origin = "youtube:" + source["ref"].strip()
         else:
-            origin = f"workdoc:{source.get('doc_id')}:{source.get('revision')}"
+            origin = f"{source['kind']}:{source.get('path') or source.get('url') or source.get('ref') or ''}"
         params = ""
         if item["operation"] == "translate":
             params = ":" + item.get("language", "auto")
@@ -512,16 +494,6 @@ class BatchRunner:
                 kind="file", display=path.name, stem=path.stem, text=text,
                 source_kind_for_count=extracted_kind, folder=folder, source_path=path,
             )
-        if kind == "workdoc":
-            folder_value = item.get("destination")
-            folder = Path(folder_value) if folder_value else self.work_store.root
-            doc = self.work_store.get(source["doc_id"], source.get("revision"))
-            text = doc["text"]
-            return PreparedSource(
-                kind="paste", display=source.get("title", source["doc_id"]), stem=sanitize_title(source.get("title", "paste"), "paste"),
-                text=text, source_kind_for_count="markdown", folder=folder, source_path=None,
-                workdoc_id=source["doc_id"],
-            )
         folder_value = item.get("destination")
         if not folder_value:
             raise ValidationError("This source needs a destination folder")
@@ -548,7 +520,6 @@ class BatchRunner:
     def _run_item(self, item: dict, config: dict, provider: ProviderSettings | None, cancel: threading.Event, research_root: Path) -> None:
         operation = item["operation"]
         step = item["step"]
-        source = item["source"]
 
         if step == "analysis":
             self._run_analysis(item, config, cancel, research_root)
@@ -575,10 +546,7 @@ class BatchRunner:
                 cancel=cancel,
             )
             summary_result = results[0]
-            if prepared.kind == "paste":
-                path = allocate_daily_write(prepared.folder, "md", summary_result.content)
-            else:
-                path = write_new(file_output(prepared.folder, prepared.stem, step), summary_result.content)
+            path = write_new(file_output(prepared.folder, prepared.stem, step), summary_result.content)
             item.update(
                 outputs=[str(path)], words=summary_result.actual_words, target_words=summary_result.target_words,
                 within_tolerance=summary_result.within_tolerance, attempts=summary_result.attempts, chunks=summary_result.chunks,
@@ -595,46 +563,32 @@ class BatchRunner:
                 raise ValidationError("No provider API key configured")
             if operation == "translate":
                 target = item.get("language", "auto")
-                if target == "auto":
-                    detected, _ = detect_language(prepared.text)
-                    output_lang = "en" if detected in {"de", "mixed"} else "de"
-                else:
-                    output_lang = target
-                if prepared.kind != "paste":
-                    candidate = transform_output(prepared.folder, prepared.stem, "translate", output_lang)
-                    if candidate.exists():
-                        item.update(status="skipped", outputs=[str(candidate)], message="Output already exists")
-                        _logger.info("%s @%s SKIPPED existing %s", prepared.display, step, candidate)
-                        return
+                output_lang = auto_translation_target(prepared.text) if target == "auto" else target
+                candidate = transform_output(prepared.folder, prepared.stem, "translate", output_lang)
+                if candidate.exists():
+                    item.update(status="skipped", outputs=[str(candidate)], message="Output already exists")
+                    _logger.info("%s @%s SKIPPED existing %s", prepared.display, step, candidate)
+                    return
                 transform_result = translate(
                     prepared.text, target, provider,
                     context_window_tokens=config["context_window_tokens"], cancel=cancel,
                 )
                 content = transform_result.content
             else:
-                if prepared.kind != "paste":
-                    candidate = transform_output(prepared.folder, prepared.stem, "proofread")
-                    if candidate.exists():
-                        item.update(status="skipped", outputs=[str(candidate)], message="Output already exists")
-                        _logger.info("%s @%s SKIPPED existing %s", prepared.display, step, candidate)
-                        return
+                candidate = transform_output(prepared.folder, prepared.stem, "proofread")
+                if candidate.exists():
+                    item.update(status="skipped", outputs=[str(candidate)], message="Output already exists")
+                    _logger.info("%s @%s SKIPPED existing %s", prepared.display, step, candidate)
+                    return
                 transform_result = proofread(
                     prepared.text, provider,
                     context_window_tokens=config["context_window_tokens"], cancel=cancel,
                 )
                 content = transform_result.content
             content = content if content.endswith("\n") else content + "\n"
-            if prepared.kind == "paste":
-                assert prepared.workdoc_id is not None
-                saved = self.work_store.save(
-                    prepared.workdoc_id, text=content, parent=source["revision"],
-                    operation=operation, meta={"direction": transform_result.direction},
-                )
-                item["outputs"] = [f"workdoc:{prepared.workdoc_id}:{saved['revision']['id']}"]
-            else:
-                suffix = transform_result.direction.split("→")[-1] if operation == "translate" else None
-                path = write_new(transform_output(prepared.folder, prepared.stem, operation, suffix), content)
-                item["outputs"] = [str(path)]
+            suffix = transform_result.direction.split("→")[-1] if operation == "translate" else None
+            path = write_new(transform_output(prepared.folder, prepared.stem, operation, suffix), content)
+            item["outputs"] = [str(path)]
             item.update(words=transform_result.words_out, target_words=transform_result.words_in, chunks=transform_result.chunks)
             _logger.info("%s @%s OK %s words=%d→%d", prepared.display, step, transform_result.direction, transform_result.words_in, transform_result.words_out)
             return
@@ -653,12 +607,9 @@ class BatchRunner:
 
         raise ValidationError(f"Unsupported operation: {operation}")
 
-    def _materialize_paste_for_delegate(self, prepared: PreparedSource) -> tuple[Path, str]:
+    def _materialize_source_for_delegate(self, prepared: PreparedSource) -> tuple[Path, str]:
         if prepared.source_path is not None:
             return prepared.source_path, prepared.kind
-        if prepared.kind == "paste":
-            path = allocate_daily_write(prepared.folder, "txt", prepared.text if prepared.text.endswith("\n") else prepared.text + "\n")
-            return path, "paste"
         raise HermesRunError("A delegated run needs a materialized source file")
 
     def _run_analysis(self, item: dict, config: dict, cancel: threading.Event, research_root: Path) -> None:
@@ -669,7 +620,7 @@ class BatchRunner:
             item.update(status="skipped", outputs=[str(copy_path)], message="Analysis copy already exists")
             _logger.info("%s @analysis SKIPPED existing %s", prepared.display, copy_path)
             return
-        source_path, source_kind = self._materialize_paste_for_delegate(prepared)
+        source_path, source_kind = self._materialize_source_for_delegate(prepared)
         base_slug = kebab_slug(prepared.stem, fallback="source") + "-analysis"
         tree, report_path, copy_path = self._allocate_analysis(base_slug, research_root, prepared.folder, prepared.stem)
         prompt = build_analysis_prompt(source_path=source_path, source_kind=source_kind, slug=tree.name, deliverable=report_path)
@@ -701,7 +652,7 @@ class BatchRunner:
         raise HermesRunError("Unable to allocate analysis run directory")
 
     def _run_research(self, item: dict, prepared: PreparedSource, config: dict, cancel: threading.Event, research_root: Path) -> None:
-        source_path, source_kind = self._materialize_paste_for_delegate(prepared)
+        source_path, source_kind = self._materialize_source_for_delegate(prepared)
         base_slug = research_slug(item["instructions"], prepared.stem, batched=bool(item.get("batched")))
         slug, tree, copy_path = allocate_research_slug(base_slug, research_root, prepared.folder)
         report_path = tree / "08_report" / "report.md"

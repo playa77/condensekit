@@ -77,7 +77,6 @@ export const CSS = `
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
 .ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}
-.ck-editor-columns{display:grid;grid-template-columns:minmax(180px,.65fr) minmax(0,1.35fr);gap:10px;align-items:start}
 .ck-stack{display:flex;flex-direction:column;gap:9px;min-width:0}
 .ck-subcard{display:flex;flex-direction:column;gap:8px;border:1px solid var(--ck-border);
   background:var(--ck-panel-2);border-radius:8px;padding:9px}
@@ -101,11 +100,10 @@ textarea.ck-input{resize:vertical}
 .ck-check-row{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ck-text);cursor:pointer}
 .ck-check-row input{accent-color:var(--ck-accent)}
 .ck-target-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.ck-folder-list,.ck-file-list,.ck-doc-list,.ck-task-list,.ck-run-items,.ck-rev-list,.ck-run-groups,.ck-run-history{
+.ck-folder-list,.ck-file-list,.ck-task-list,.ck-run-items,.ck-run-groups,.ck-run-history{
   display:flex;flex-direction:column;gap:6px;min-width:0}
 .ck-file-list{max-height:170px;overflow:auto;padding:6px;border:1px solid var(--ck-border);
   border-radius:7px;background:var(--ck-panel-2)}
-.ck-doc-list{max-height:260px;overflow:auto;padding-right:2px}
 .ck-folder-row,.ck-history-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   border:1px solid var(--ck-border);border-radius:7px;padding:6px 8px;background:var(--ck-panel-2)}
 .ck-folder-row[data-active="true"],.ck-history-row[data-active="true"]{border-color:var(--ck-accent)}
@@ -162,20 +160,7 @@ textarea.ck-input{resize:vertical}
 .ck-log-line[data-status="ERROR"] .ck-log-status,.ck-log-line[data-status="FATAL"] .ck-log-status{color:var(--ck-danger)}
 .ck-log-line[data-status="SKIPPED"] .ck-log-status,.ck-log-line[data-status="CANCELLED"] .ck-log-status{color:var(--ck-text-3)}
 .ck-log-text{color:var(--ck-text);min-width:0}
-.ck-editor-layout{display:flex;flex-direction:column;gap:9px;min-width:0}
-.ck-doc-btn{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;
-  border:1px solid var(--ck-border);border-radius:6px;background:none;color:var(--ck-text);
-  padding:5px 7px;font:inherit;font-size:12px;cursor:pointer}
-.ck-doc-btn:hover{background:var(--ck-hover)}
-.ck-doc-btn[data-active="true"]{border-color:var(--ck-accent);background:var(--ck-hover)}
-.ck-doc-btn span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ck-rev-btn{width:100%;text-align:left;border:1px solid var(--ck-border);border-radius:5px;
-  background:none;color:var(--ck-text-2);padding:3px 6px;font:inherit;font-size:11px;cursor:pointer}
-.ck-rev-btn:hover{background:var(--ck-hover)}
-.ck-rev-btn[data-active="true"]{border-color:var(--ck-accent);color:var(--ck-text)}
-.ck-proposed{border:1px solid var(--ck-warning);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px}
-.ck-proposed .ck-textarea-code{min-height:130px}
-.ck-history .ck-textarea-code{min-height:120px}
+.ck-text-tools .ck-textarea-code{min-height:300px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
@@ -212,14 +197,14 @@ textarea.ck-input{resize:vertical}
   border-left:1px solid var(--ck-border-strong);background:var(--ui-bg-elevated,var(--ck-panel));
   color:var(--ck-text);padding:14px;overflow:hidden}
 .ck-drawer-body{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0;padding-right:2px}
-.ck-root[data-narrow="true"] .ck-workbench-grid,.ck-root[data-narrow="true"] .ck-editor-columns,
+.ck-root[data-narrow="true"] .ck-workbench-grid,
 .ck-root[data-narrow="true"] .ck-settings-grid{grid-template-columns:1fr}
 .ck-root[data-narrow="true"] .ck-task-row{grid-template-columns:auto auto minmax(0,1fr);gap:5px}
 .ck-root[data-narrow="true"] .ck-task-status{grid-column:3;align-items:flex-start;text-align:left}
 .ck-root[data-narrow="true"] .ck-task-actions{grid-column:1/-1;max-width:none;justify-content:flex-start}
 .ck-root[data-narrow="true"] .ck-inspector{position:static}
 @media (max-width:900px){
-  .ck-workbench-grid,.ck-editor-columns,.ck-settings-grid{grid-template-columns:1fr}
+  .ck-workbench-grid,.ck-settings-grid{grid-template-columns:1fr}
   .ck-header{align-items:stretch}
   .ck-toolbar{width:100%}
   .ck-inspector{position:static}

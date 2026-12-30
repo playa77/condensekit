@@ -12,7 +12,6 @@ export function TaskRow({
   entry,
   index,
   total,
-  titles,
   selected,
   status,
   runRunning,
@@ -28,8 +27,8 @@ export function TaskRow({
   onRetryFailed,
   onRevealPath
 }) {
-  const title = taskSourceTitle(entry.sources, titles)
-  const detail = taskSourceDetail(entry.sources, titles)
+  const title = taskSourceTitle(entry.sources)
+  const detail = taskSourceDetail(entry.sources)
   const targetText = formatEntryTargets(entry)
   const destination = destinationLabel(entry)
   const resolvedDestination = resolvedDestinationLabel(entry)

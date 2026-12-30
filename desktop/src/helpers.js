@@ -66,8 +66,6 @@ export const LANGUAGES = [
   { value: 'de', label: 'Deutsch' }
 ]
 
-export const PASTE_OPERATIONS = ['summarize', 'analyze', 'research', 'suggest']
-
 export class ValidationError extends Error {
   constructor(message) {
     super(message)
@@ -234,7 +232,6 @@ export function sourceKey(source) {
   if (source.kind === 'file' || source.kind === 'folder') return `${source.kind}:${source.path || ''}`
   if (source.kind === 'url') return `url:${source.url || ''}`
   if (source.kind === 'youtube') return `youtube:${source.ref || ''}`
-  if (source.kind === 'workdoc') return `workdoc:${source.doc_id || ''}`
   return `${source.kind || 'unknown'}:${JSON.stringify(source)}`
 }
 
@@ -251,12 +248,6 @@ export function cleanSource(source) {
   if (source.kind === 'youtube') {
     if (typeof source.ref !== 'string' || !source.ref) throw new ValidationError('YouTube sources need a URL or video id')
     return { kind: 'youtube', ref: source.ref }
-  }
-  if (source.kind === 'workdoc') {
-    if (typeof source.doc_id !== 'string' || !source.doc_id) throw new ValidationError('Working text source needs a doc_id')
-    const clean = { kind: 'workdoc', doc_id: source.doc_id }
-    if (typeof source.revision === 'string' && source.revision) clean.revision = source.revision
-    return clean
   }
   throw new ValidationError(`Unknown source kind: ${source.kind}`)
 }
@@ -275,43 +266,12 @@ export function cleanSources(sources) {
   return result
 }
 
-export function workdocTitles(workdocs) {
-  const titles = {}
-  if (!workdocs) return titles
-  const entries = workdocs instanceof Map
-    ? workdocs.entries()
-    : Array.isArray(workdocs)
-      ? workdocs.filter(doc => doc && doc.id).map(doc => [doc.id, doc.title])
-      : Object.entries(workdocs)
-  for (const [id, value] of entries) {
-    if (!id) continue
-    titles[id] = typeof value === 'string' ? value : String(value?.title || '')
-  }
-  return titles
-}
-
-export function workdocTitle(titles, docId, fallback = 'Working text') {
-  if (!titles || !docId) return fallback
-  if (titles instanceof Map) {
-    const value = titles.get(docId)
-    const title = typeof value === 'string' ? value : value?.title
-    return title || fallback
-  }
-  if (typeof titles === 'object') {
-    const value = titles[docId]
-    const title = typeof value === 'string' ? value : value?.title
-    return title || fallback
-  }
-  return fallback
-}
-
-export function sourceLabel(source, titles) {
+export function sourceLabel(source) {
   if (!source) return ''
   if (source.kind === 'file') return basename(source.path)
   if (source.kind === 'folder') return `Folder: ${basename(source.path)}`
   if (source.kind === 'url') return source.url
   if (source.kind === 'youtube') return `YouTube: ${source.ref}`
-  if (source.kind === 'workdoc') return `Text: ${source.title || workdocTitle(titles, source.doc_id)}`
   return String(source.kind || 'source')
 }
 
@@ -320,13 +280,13 @@ export function basename(path) {
   return parts.length ? parts[parts.length - 1] : String(path || '')
 }
 
-export function summarizeSources(sources, titles) {
-  const counts = { file: 0, folder: 0, url: 0, youtube: 0, workdoc: 0 }
+export function summarizeSources(sources) {
+  const counts = { file: 0, folder: 0, url: 0, youtube: 0 }
   const labels = []
   const sourceList = Array.isArray(sources) ? sources : []
   for (const source of sourceList) {
     if (source && source.kind in counts) counts[source.kind] += 1
-    const label = sourceLabel(source, titles)
+    const label = sourceLabel(source)
     if (label) labels.push(label)
   }
   const parts = []
@@ -334,13 +294,12 @@ export function summarizeSources(sources, titles) {
   if (counts.folder) parts.push(`${counts.folder} folder${counts.folder === 1 ? '' : 's'}`)
   if (counts.url) parts.push(`${counts.url} URL${counts.url === 1 ? '' : 's'}`)
   if (counts.youtube) parts.push(`${counts.youtube} YouTube`)
-  if (counts.workdoc) parts.push(`${counts.workdoc} text${counts.workdoc === 1 ? '' : 's'}`)
   return { counts, labels, text: parts.join(' · ') || 'No sources' }
 }
 
-export function taskSourceTitle(sources, titles) {
+export function taskSourceTitle(sources) {
   const list = Array.isArray(sources) ? sources : []
-  const summary = summarizeSources(list, titles)
+  const summary = summarizeSources(list)
   const { counts } = summary
   if (list.length === 1) return summary.labels[0] || 'Source'
   if (counts.file > 1 && counts.file === list.length) return `${counts.file} files`
@@ -349,8 +308,8 @@ export function taskSourceTitle(sources, titles) {
   return summary.text
 }
 
-export function taskSourceDetail(sources, titles) {
-  const summary = summarizeSources(sources, titles)
+export function taskSourceDetail(sources) {
+  const summary = summarizeSources(sources)
   return summary.labels.join(' · ')
 }
 
@@ -415,10 +374,6 @@ export function tabTrapTarget(index, count, shiftKey) {
   return index < 0 || index >= count - 1 ? 0 : -1
 }
 
-export function allowedOperationsFor(hasWorkdoc) {
-  return hasWorkdoc ? [...PASTE_OPERATIONS] : OPERATIONS.map(op => op.id)
-}
-
 /**
  * Validate and assemble the exact POST /batch/entries payload entry from the
  * composer state. Mirrors the server rules so users get immediate feedback.
@@ -444,25 +399,10 @@ export function buildBatchEntry(input) {
   }
   for (const ref of youtubeParsed.refs) operationSources.push({ kind: 'youtube', ref })
 
-  const workdocId = typeof value.workdocId === 'string' ? value.workdocId.trim() : ''
-  if (workdocId) {
-    const doc = value.workdoc || {}
-    operationSources.push({
-      kind: 'workdoc',
-      doc_id: workdocId,
-      revision: typeof doc.head_rev === 'string' && doc.head_rev ? doc.head_rev : undefined
-    })
-  }
-
   const sources = cleanSources(operationSources)
   if (!sources.length) throw new ValidationError('Add at least one source to the task')
 
-  const hasWorkdoc = sources.some(source => source.kind === 'workdoc')
   const hasWeb = sources.some(source => source.kind === 'url' || source.kind === 'youtube')
-
-  if (hasWorkdoc && (operation === 'translate' || operation === 'proofread')) {
-    throw new ValidationError('Working text sources only support Summarize, Analyze, Research, or Suggest topics in tasks. Use the editor for quick Translate or Proofread.')
-  }
 
   let destination = null
   if (typeof value.destination === 'string' && value.destination.trim()) {
@@ -489,15 +429,12 @@ export function buildBatchEntry(input) {
     if (!targets.length && !analyze) {
       throw new ValidationError('Summarize needs at least one length target or Intelligence analysis')
     }
-    if (hasWorkdoc && !destination) {
-      throw new ValidationError('Working text summary and analysis tasks need a destination folder')
-    }
     if (hasWeb && !destination) {
       throw new ValidationError('Web and YouTube jobs need a destination folder for captures')
     }
   } else if (operation === 'analyze') {
-    if ((hasWorkdoc || hasWeb) && !destination) {
-      throw new ValidationError('Web, YouTube, and working text analysis jobs need a destination folder')
+    if (hasWeb && !destination) {
+      throw new ValidationError('Web and YouTube analysis jobs need a destination folder')
     }
   } else if (operation === 'research') {
     instructions = String(value.instructions || '').trim()
@@ -918,7 +855,7 @@ export function runProgress(run) {
   }
 }
 
-export function groupRunItemsByTask(run, entries = [], titles) {
+export function groupRunItemsByTask(run, entries = []) {
   const byId = new Map((entries || []).map(entry => [entry.id, entry]))
   const groups = []
   const seen = new Map()
@@ -926,7 +863,7 @@ export function groupRunItemsByTask(run, entries = [], titles) {
     const key = item.entry_id || item.id
     if (!seen.has(key)) {
       const entry = byId.get(item.entry_id) || null
-      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources, titles) : (item.source_display || 'Source'), items: [] }
+      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources) : (item.source_display || 'Source'), items: [] }
       seen.set(key, group)
       groups.push(group)
     }
@@ -959,9 +896,7 @@ export function activityBadgeLabel(activeRun, lastRun, quickJobs = []) {
 }
 
 export function outputLabel(output) {
-  const text = String(output || '')
-  if (text.startsWith('workdoc:')) return 'Working text revision'
-  return text
+  return String(output || '')
 }
 
 export function isRevealablePath(value) {

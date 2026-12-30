@@ -32,10 +32,11 @@ def _env_capture_stub(tmp_path, env_file):
 def _run_analysis_with_stub(c, tmp_path, stub):
     out = tmp_path / "out"
     out.mkdir()
-    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "evidence", "title": "Note"}).json()
+    source = tmp_path / "Note.txt"
+    source.write_text("evidence")
     entry = {
         "operation": "analyze",
-        "sources": [{"kind": "workdoc", "doc_id": doc["id"]}],
+        "sources": [{"kind": "file", "path": str(source)}],
         "destination": str(out),
     }
     assert c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry}).status_code == 200
@@ -356,7 +357,7 @@ def test_research_without_app_key_uses_stub_child_and_copies_verified_report(tmp
     assert run2["items"][0]["outputs"] != item["outputs"]
 
 
-def test_analysis_stub_writes_copy_and_materializes_paste_capture(tmp_path):
+def test_analysis_stub_writes_copy_and_skips_existing(tmp_path):
     import stat
     stub = tmp_path / "hermes-analysis-stub"
     stub.write_text(
@@ -374,9 +375,10 @@ def test_analysis_stub_writes_copy_and_materializes_paste_capture(tmp_path):
     assert c.put("/api/plugins/condensekit/settings", json={"hermes_command": str(stub)}).status_code == 200
     out = tmp_path / "out"
     out.mkdir()
-    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "pasted evidence", "title": "Field Note"}).json()
+    source = tmp_path / "Field Note.txt"
+    source.write_text("evidence")
     entry = {
-        "operation": "analyze", "sources": [{"kind": "workdoc", "doc_id": doc["id"]}],
+        "operation": "analyze", "sources": [{"kind": "file", "path": str(source)}],
         "destination": str(out),
     }
     c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
@@ -384,15 +386,13 @@ def test_analysis_stub_writes_copy_and_materializes_paste_capture(tmp_path):
     assert run["status"] == "completed", run
     item = run["items"][0]
     assert item["status"] == "ok", item
-    assert (out / "Field Note.analysis.md").read_text().count("Assessed result") == 1
-    captures = list(out.glob("????-??-??-*.txt"))
-    assert len(captures) == 1 and captures[0].read_text().strip() == "pasted evidence"
+    copy = out / "Field Note.analysis.md"
+    assert copy.read_text().count("Assessed result") == 1
     assert Path(item["report_path"]).name == "report.md"
-    assert "Field-Note-analysis" in str(item["report_path"]) or "field-note-analysis" in str(item["report_path"])
+    assert "field-note-analysis" in str(item["report_path"])
     # Existing copy skips before launching another child.
     run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"], timeout=10)
     assert run["items"][0]["status"] == "skipped"
-
 
 def test_corrupt_config_is_exposed_for_explicit_reset_not_overwritten(tmp_path):
     import os
@@ -469,15 +469,9 @@ def test_cancelled_run_keeps_completed_outputs_and_marks_later_items(tmp_path, m
     assert not (tmp_path / "x.5x.md").exists()
 
 
-def test_logs_are_redacted_and_workdoc_api_revision_safe(tmp_path):
+def test_logs_are_redacted(tmp_path):
     c = client()
     add_key(c, key="sk-unique-secret-value")
-    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "Hello", "title": "Draft"}).json()
-    assert c.get(f"/api/plugins/condensekit/workdocs/{doc['id']}").json()["text"] == "Hello"
-    saved = c.put(f"/api/plugins/condensekit/workdocs/{doc['id']}", json={"text": "Hello world", "parent": doc["head_rev"]})
-    assert saved.status_code == 200
-    stale = c.put(f"/api/plugins/condensekit/workdocs/{doc['id']}", json={"text": "Lost", "parent": doc["head_rev"]})
-    assert stale.status_code == 409 and stale.json()["detail"]["head_rev"] == saved.json()["head_rev"]
     # Produce an ERROR log containing the secret text, then confirm redaction.
     import logging
     logging.getLogger("condensekit").error("accidental sk-unique-secret-value Bearer abc123")
@@ -485,7 +479,6 @@ def test_logs_are_redacted_and_workdoc_api_revision_safe(tmp_path):
     assert any("accidental" in line["text"] for line in lines)
     assert "sk-unique-secret-value" not in str(lines)
     assert "abc123" not in str(lines)
-
 
 def test_batch_run_emits_progress_events(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_module, "summarize", fake_summary)

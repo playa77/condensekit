@@ -3,6 +3,37 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+### Removed
+
+- Editor tab and the entire disk-backed working-document/revision system behind it, including
+  `/workdocs` routes, `/quick` routes, the `workdoc` source kind and quick jobs. Persisted queued
+  workdoc tasks are removed on load without touching other queued tasks; existing files under
+  `~/.local/share/condensekit/workdocs/` are left untouched.
+- The old Write text toolbar action and duplicate add-action buttons in the task-list empty state.
+
+### Added
+
+- Stateless **Text tools** tab with in-memory `English<-->German` and `Properly` actions, inline
+  validation, live status, cancellation, preserved box content across tab switches, and no task,
+  deliverable, working document or logged text input/result.
+- Prompt-directed English/German/other-language translation rules that send other or mixed
+  languages to English and lowercase the complete result, plus proofreading that preserves language
+  and original casing.
+- Shared task options (operation, operation-specific fields and output folder) in **Add files…**,
+  **Add folder…**, **Add web page…** and **Add YouTube…**, including local blank-destination
+  defaults, folder clearing and inline research validation.
+- In-memory Text tools API routes, client methods and Workbench working-status reflection.
+
+### Changed
+
+- Workbench tabs are **Workbench** and **Text tools**; the Add to tasks toolbar is the single
+  add-action region with one button for each add dialog.
+- Add dialogs preserve folder choice, file selection, operation, fields and destination after
+  validation or API errors and disable their submit action only while a request is in flight.
+- ADR 0003 is superseded and ADR 0002/0004 are amended by ADR 0005.
+
 ## [1.0.0-rc.4] — 2026-12-30
 
 Native Hermes SDK plugin integration with an integrated Workbench UI, Hermes-managed settings and write-only profile secrets.

@@ -1,6 +1,6 @@
 # ADR 0003: Working documents are disk-backed revision histories
 
-- Status: accepted
+- Status: superseded by [ADR 0005](0005-remove-editor-and-stateless-text-tools.md)
 - Date: 2026-12-29
 - Requirement links: PRD FR-05, FR-14–FR-16; approved clarification
 
@@ -31,3 +31,10 @@ delegated actions additionally write the PRD's daily `.txt` capture.
 - History retains document contents, so working documents require private
   permissions and an explicit delete operation.
 - Undo/restore appends history and never deletes earlier revisions.
+
+
+## Superseded
+
+ADR 0005 removes the Editor and the entire working-document/revision system.
+The `workdocs/` data directory is no longer read or written; existing files
+there are left untouched until explicitly deleted by the user.

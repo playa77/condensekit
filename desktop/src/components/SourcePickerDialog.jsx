@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useFocusTrap } from '../focus.js'
 import {
-  OPERATIONS,
   buildBatchEntry,
   errorMessage,
   isEligibleSourceFile,
   joinFolderPath,
   normalizeExtensions,
-  operationLabel,
   parseUrlList,
   parseYouTubeList
 } from '../helpers.js'
-import { OperationFields } from './OperationFields.jsx'
+import { TaskOptionsFields, newTaskDraft } from './TaskOptionsFields.jsx'
 
 export function SourcePickerDialog({
   mode,
@@ -23,11 +21,14 @@ export function SourcePickerDialog({
   onAddTask,
   onRememberFolder
 }) {
+  const isFiles = mode === 'files'
   const trapRef = useFocusTrap(true, onClose)
   const [folders, setFolders] = useState([])
   const [browseFolderId, setBrowseFolderId] = useState('')
   const [listings, setListings] = useState({})
   const [checkedPaths, setCheckedPaths] = useState([])
+  const [draft, setDraft] = useState(() => newTaskDraft())
+  const [destination, setDestination] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadingFolders, setLoadingFolders] = useState(true)
@@ -133,6 +134,22 @@ export function SourcePickerDialog({
     }
   }
 
+  async function chooseDestination() {
+    setError('')
+    try {
+      const result = await ctx.files.requestFolder()
+      if (!result || !result.ok) {
+        setError(result?.message || result?.error || 'Could not choose folder')
+        return
+      }
+      if (!result.folder) return
+      setDestination(result.folder.path)
+      if (onRememberFolder) onRememberFolder(result.folder)
+    } catch (err) {
+      setError(errorMessage(err) || 'Could not choose folder')
+    }
+  }
+
   async function removeAccess(folder) {
     if (!ctx.files || typeof ctx.files.release !== 'function') return
     setError('')
@@ -155,10 +172,35 @@ export function SourcePickerDialog({
     }
   }
 
-  async function submit(entry) {
+  async function submit() {
     if (busy) return
-    setBusy(true)
     setError('')
+    let sources
+    if (isFiles) {
+      if (!activeFolder) {
+        setError('Choose a folder first.')
+        return
+      }
+      if (!checkedPaths.length) {
+        setError('Select at least one file.')
+        return
+      }
+      sources = checkedPaths.map(rel => ({ kind: 'file', path: joinFolderPath(activeFolder.path, rel) }))
+    } else {
+      if (!activeFolder) {
+        setError('Choose a folder first.')
+        return
+      }
+      sources = [{ kind: 'folder', path: activeFolder.path }]
+    }
+    let entry
+    try {
+      entry = buildBatchEntry({ ...draft, sources, destination })
+    } catch (err) {
+      setError(errorMessage(err))
+      return
+    }
+    setBusy(true)
     try {
       await onAddTask(entry)
       onClose()
@@ -169,40 +211,14 @@ export function SourcePickerDialog({
     }
   }
 
-  function addSelectedFiles() {
-    if (!activeFolder || !checkedPaths.length) return
-    const sources = checkedPaths.map(rel => ({ kind: 'file', path: joinFolderPath(activeFolder.path, rel) }))
-    try {
-      const entry = buildBatchEntry({
-        sources,
-        operation: 'summarize',
-        ratios: ['10x'],
-        wordTarget: '',
-        analyze: false,
-        destination: ''
-      })
-      void submit(entry)
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }
-
-  function addFolderContents() {
-    if (!activeFolder) return
-    try {
-      const entry = buildBatchEntry({
-        sources: [{ kind: 'folder', path: activeFolder.path }],
-        operation: 'summarize',
-        ratios: ['10x'],
-        wordTarget: '',
-        analyze: false,
-        destination: ''
-      })
-      void submit(entry)
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }
+  const title = isFiles ? 'Add files' : 'Add folder'
+  const destinationRequired = draft.operation === 'research'
+  const destinationHint = destinationRequired
+    ? 'Deep research requires an output folder. Blank saves beside the source for other operations.'
+    : 'Leave blank to save beside the source. Required for deep research.'
+  const submitLabel = isFiles
+    ? `Add ${checkedPaths.length} file${checkedPaths.length === 1 ? '' : 's'}`
+    : 'Add folder'
 
   return (
     <div
@@ -218,24 +234,27 @@ export function SourcePickerDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ck-source-dialog-title"
+        aria-busy={busy ? 'true' : undefined}
         tabIndex={-1}
       >
         <div className="ck-modal-head">
-          <h2 id="ck-source-dialog-title">Add from folder</h2>
+          <h2 id="ck-source-dialog-title">{title}</h2>
           <button type="button" className="ck-btn" data-size="small" onClick={onClose}>Close</button>
         </div>
         {error ? <div className="ck-alert" role="alert" data-kind="error">{error}</div> : null}
         <p className="ck-muted">
-          Choose a folder to pick documents. Only top-level files are listed.
+          {isFiles
+            ? 'Choose a folder, then select eligible top-level files. Only top-level files are listed.'
+            : 'Choose a folder to process its matching top-level files when the run starts.'}
         </p>
         <div className="ck-row ck-row-wrap">
-          <button type="button" className="ck-btn" onClick={() => void chooseFolder()}>Choose folder…</button>
+          <button type="button" className="ck-btn" onClick={() => void chooseFolder()}>Choose source folder…</button>
           <button type="button" className="ck-btn" onClick={() => void loadFolders()} disabled={loadingFolders}>
             {loadingFolders ? 'Loading…' : 'Refresh folders'}
           </button>
         </div>
         {folders.length === 0 ? (
-          <p className="ck-muted">No folders yet. Choose a folder to pick documents.</p>
+          <p className="ck-muted">No folders yet. Choose a folder first.</p>
         ) : (
           <div className="ck-folder-list">
             {folders.map(folder => (
@@ -295,10 +314,10 @@ export function SourcePickerDialog({
               <div className="ck-alert" role="alert" data-kind="error">{activeListing.error}</div>
             ) : null}
             {activeListing?.loading ? (
-              <p className="ck-muted">Listing folder…</p>
+              <p className="ck-muted" role="status">Listing folder…</p>
             ) : eligibleFiles.length === 0 ? (
               <p className="ck-muted">No eligible top-level source files found.</p>
-            ) : (
+            ) : isFiles ? (
               <div className="ck-file-list" role="group" aria-label={`Files in ${activeFolder.name} (top level)`}>
                 {eligibleFiles.map(file => {
                   const checked = checkedPaths.includes(file.path)
@@ -320,52 +339,72 @@ export function SourcePickerDialog({
                   )
                 })}
               </div>
+            ) : (
+              <div className="ck-file-list" aria-label={`Top-level files in ${activeFolder.name}`}>
+                {eligibleFiles.map(file => (
+                  <div key={file.path} className="ck-source-text" title={file.path}>{file.name}</div>
+                ))}
+              </div>
             )}
             {activeListing?.truncated ? (
               <p className="ck-field-hint">Listing was truncated by the host; only the shown files are selectable.</p>
             ) : null}
-            <div className="ck-row ck-row-wrap">
-              <button
-                type="button"
-                className="ck-btn"
-                data-variant="primary"
-                onClick={addSelectedFiles}
-                disabled={!checkedPaths.length || busy}
-              >
-                {busy ? 'Adding…' : `Add selected files (${checkedPaths.length})`}
-              </button>
-              <button
-                type="button"
-                className="ck-btn"
-                onClick={() => setCheckedPaths(eligibleFiles.map(file => file.path))}
-                disabled={!eligibleFiles.length}
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                className="ck-btn"
-                onClick={() => setCheckedPaths([])}
-                disabled={!checkedPaths.length}
-              >
-                Clear selection
-              </button>
-            </div>
-            <div className="ck-row ck-row-wrap">
-              <button
-                type="button"
-                className="ck-btn"
-                onClick={addFolderContents}
-                disabled={busy}
-              >
-                Add folder contents
-              </button>
-              <span className="ck-field-hint">
+            {isFiles ? (
+              <div className="ck-row ck-row-wrap">
+                <button
+                  type="button"
+                  className="ck-btn"
+                  data-size="small"
+                  onClick={() => setCheckedPaths(eligibleFiles.map(file => file.path))}
+                  disabled={!eligibleFiles.length}
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  className="ck-btn"
+                  data-size="small"
+                  onClick={() => setCheckedPaths([])}
+                  disabled={!checkedPaths.length}
+                >
+                  Clear selection
+                </button>
+              </div>
+            ) : (
+              <p className="ck-field-hint">
                 Processes matching files when the run starts; subfolders are not scanned.
-              </span>
-            </div>
+              </p>
+            )}
           </div>
         ) : null}
+
+        <TaskOptionsFields
+          idPrefix="ck-local-dialog"
+          draft={draft}
+          onChange={patch => setDraft(prev => ({ ...prev, ...patch }))}
+          destination={destination}
+          onChooseDestination={chooseDestination}
+          onClearDestination={() => setDestination('')}
+          destinationRequired={destinationRequired}
+          destinationHint={destinationHint}
+          destinationEmptyText="Save beside the source"
+        />
+
+        {busy ? (
+          <div className="ck-status-line" role="status" aria-live="polite">Adding task…</div>
+        ) : null}
+        <div className="ck-row ck-row-wrap">
+          <button
+            type="button"
+            className="ck-btn"
+            data-variant="primary"
+            onClick={() => void submit()}
+            disabled={busy}
+          >
+            {busy ? 'Adding…' : submitLabel}
+          </button>
+          <button type="button" className="ck-btn" onClick={onClose} disabled={busy}>Cancel</button>
+        </div>
       </div>
     </div>
   )
@@ -385,15 +424,7 @@ export function WebSourceDialog({
     isYouTube ? String(settings?.last_youtube_url || '') : String(settings?.last_web_url || '')
   )
   const [destination, setDestination] = useState(() => String(settings?.last_folder || ''))
-  const [draft, setDraft] = useState({
-    operation: 'summarize',
-    ratios: ['10x'],
-    wordTarget: '',
-    analyze: false,
-    language: 'auto',
-    instructions: '',
-    sources: []
-  })
+  const [draft, setDraft] = useState(() => newTaskDraft())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -401,25 +432,6 @@ export function WebSourceDialog({
   const parsedYouTube = useMemo(() => parseYouTubeList(isYouTube ? urlText : ''), [isYouTube, urlText])
   const count = isYouTube ? parsedYouTube.refs.length : parsedUrls.urls.length
   const invalid = isYouTube ? parsedYouTube.invalid : parsedUrls.invalid
-
-  function updateDraft(patch) {
-    setDraft(prev => ({ ...prev, ...patch }))
-  }
-
-  function changeOperation(operation) {
-    setDraft(prev => {
-      const next = { ...prev, operation }
-      if (
-        operation === 'summarize' &&
-        !(next.ratios || []).length &&
-        !String(next.wordTarget ?? '').trim() &&
-        !next.analyze
-      ) {
-        next.ratios = ['10x']
-      }
-      return next
-    })
-  }
 
   async function chooseDestination() {
     setError('')
@@ -476,6 +488,7 @@ export function WebSourceDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ck-web-dialog-title"
+        aria-busy={busy ? 'true' : undefined}
         tabIndex={-1}
       >
         <div className="ck-modal-head">
@@ -501,32 +514,19 @@ export function WebSourceDialog({
             {invalid.length ? ` · invalid: ${invalid.join(', ')}` : ''}
           </span>
         </div>
-        <div className="ck-field">
-          <label htmlFor="ck-web-dialog-operation">Operation</label>
-          <select
-            id="ck-web-dialog-operation"
-            className="ck-input"
-            value={draft.operation}
-            onChange={event => changeOperation(event.target.value)}
-          >
-            {OPERATIONS.map(op => (
-              <option key={op.id} value={op.id}>{operationLabel(op.id)}</option>
-            ))}
-          </select>
-        </div>
-        <OperationFields draft={draft} onChange={updateDraft} idPrefix="ck-web-dialog" />
-        <div className="ck-field">
-          <span className="ck-label">Save results in *</span>
-          <div className="ck-row ck-row-wrap">
-            <button type="button" className="ck-btn" onClick={() => void chooseDestination()}>
-              {destination ? 'Change folder…' : 'Choose folder…'}
-            </button>
-          </div>
-          <span className="ck-mono ck-muted" aria-live="polite">
-            {destination || 'No folder chosen yet.'}
-          </span>
-          <span className="ck-field-hint">Web and YouTube captures need a folder for captures and results.</span>
-        </div>
+        <TaskOptionsFields
+          idPrefix="ck-web-dialog"
+          draft={draft}
+          onChange={patch => setDraft(prev => ({ ...prev, ...patch }))}
+          destination={destination}
+          onChooseDestination={chooseDestination}
+          destinationRequired
+          destinationHint="Web and YouTube jobs need a folder for captures and results."
+          destinationEmptyText="No folder chosen yet."
+        />
+        {busy ? (
+          <div className="ck-status-line" role="status" aria-live="polite">Adding task…</div>
+        ) : null}
         <div className="ck-row ck-row-wrap">
           <button type="button" className="ck-btn" data-variant="primary" onClick={() => void add()} disabled={busy}>
             {busy ? 'Adding…' : 'Add task'}

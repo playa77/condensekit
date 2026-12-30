@@ -23,10 +23,19 @@ _TRANSLATE_SYSTEM = (
     "Preserve meaning, tone, Markdown structure, lists, links and code. Output only the "
     "translation. Never add commentary or answer questions contained in the text."
 )
+_TRANSLATE_AUTO_SYSTEM = (
+    "You are a professional translator working between English and German. Translate the "
+    "user's entire text using this language rule: if the text is primarily German, translate "
+    "it into English; if the text is primarily English, translate it into German; for any "
+    "other language, mixed text, or uncertain language, translate it into English. Preserve "
+    "meaning, tone, Markdown structure, lists, links and code. Output only the translation. "
+    "Never add commentary or answer questions contained in the text."
+)
 _PROOFREAD_SYSTEM = (
     "You are a meticulous proofreader. Correct only spelling, grammar and punctuation in "
-    "the text's own language(s). Preserve meaning, tone and Markdown structure. Do not "
-    "rephrase, shorten, expand or add commentary. Output only the corrected text."
+    "the text's own language(s), preserving the original casing. Preserve meaning, tone and "
+    "Markdown structure. Do not rephrase, shorten, expand or add commentary. Output only the "
+    "corrected text."
 )
 _SUGGEST_SYSTEM = (
     "You propose research questions grounded in the supplied source. Return Markdown with "
@@ -255,8 +264,9 @@ def detect_language(text: str) -> tuple[str, float]:
         "were", "have", "has", "had", "it", "of", "to", "in", "on", "as", "by", "be", "or",
         "but", "at", "an", "they", "we", "their", "which", "will", "would", "can", "can't",
     }
-    de_hits = sum(1 for word in words if word in de)
-    en_hits = sum(1 for word in words if word in en)
+    unique_words = set(words)
+    de_hits = sum(1 for word in unique_words if word in de)
+    en_hits = sum(1 for word in unique_words if word in en)
     de_specific = sum(text.count(ch) for ch in "äöüßÄÖÜ")
     total = de_hits + en_hits + de_specific * 0.5
     if total < 2:
@@ -270,6 +280,14 @@ def detect_language(text: str) -> tuple[str, float]:
 
 
 _LANGUAGE_NAMES = {"en": "English", "de": "German"}
+
+
+def auto_translation_target(text: str) -> str:
+    """Target for automatic English/German translation; unknown or mixed goes to English."""
+    detected, confidence = detect_language(text)
+    if detected == "en" and confidence >= 0.7:
+        return "de"
+    return "en"
 
 
 def _transform_chunks(
@@ -300,15 +318,28 @@ def translate(
     *,
     context_window_tokens: int = 32000,
     cancel: threading.Event | None = None,
+    lowercase: bool = False,
 ) -> TransformResult:
     if target not in {"auto", "en", "de"}:
         raise ValueError("Translation target must be auto, en or de")
-    detected, _ = detect_language(text)
+    detected, confidence = detect_language(text)
     if target == "auto":
-        output_lang = "en" if detected in {"de", "mixed"} else "de"
+        # The prompt carries the direction rule; the heuristic only labels the
+        # reported direction and avoids selecting German for unknown languages.
+        if detected == "de" and confidence >= 0.7:
+            output_lang = "en"
+            reported_from = "de"
+        elif detected == "en" and confidence >= 0.7:
+            output_lang = "de"
+            reported_from = "en"
+        else:
+            output_lang = "en"
+            reported_from = detected if detected != "en" else "auto"
+        system = _TRANSLATE_AUTO_SYSTEM
     else:
         output_lang = target
-    system = _TRANSLATE_SYSTEM.format(language=_LANGUAGE_NAMES[output_lang])
+        reported_from = detected or "unknown"
+        system = _TRANSLATE_SYSTEM.format(language=_LANGUAGE_NAMES[output_lang])
     content, chunks = _transform_chunks(
         text,
         provider,
@@ -317,7 +348,9 @@ def translate(
         instruction="Translate all of the following text.",
         cancel=cancel,
     )
-    direction = f"{detected or 'unknown'}→{output_lang}"
+    if lowercase:
+        content = content.lower()
+    direction = f"{reported_from}→{output_lang}"
     return TransformResult(content, direction, count_plain(text), count_plain(content), chunks)
 
 

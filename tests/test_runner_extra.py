@@ -1,5 +1,4 @@
 import time
-from pathlib import Path
 
 from condensekit_plugin import runner as runner_module
 from condensekit_plugin.acquisition import TranscriptResult, WebPage
@@ -29,14 +28,12 @@ def fake_summary(text, kind, targets, provider, **kwargs):
     return [SummaryResult(t, "sum", 10, 2, 1, 1, 1, True) for t in targets]
 
 
-def test_folder_recipe_expands_at_run_time_and_paste_summary_is_daily(tmp_path, monkeypatch):
+def test_folder_recipe_expands_at_run_time(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_module, "summarize", fake_summary)
     c = client()
     key(c)
     folder = tmp_path / "incoming"
     folder.mkdir()
-    out = tmp_path / "out"
-    out.mkdir()
     entry = {"operation": "summarize", "sources": [{"kind": "folder", "path": str(folder)}], "targets": ["10x"]}
     assert c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry}).status_code == 200
     # The folder was empty when queued; this file must still be picked up at run time.
@@ -45,22 +42,6 @@ def test_folder_recipe_expands_at_run_time_and_paste_summary_is_daily(tmp_path, 
     assert run["status"] == "completed" and run["counts"]["ok"] == 1
     assert (folder / "new.10x.md").read_text() == "sum"
     assert not (folder / "data.json.10x.md").exists()
-    # Working-document summary is a daily Markdown in the destination, never overwritten.
-    doc = c.post("/api/plugins/condensekit/workdocs", json={"text": "pasted words", "title": "Paste"}).json()
-    c.post("/api/plugins/condensekit/batch/clear")
-    entry = {"operation": "summarize", "sources": [{"kind": "workdoc", "doc_id": doc["id"]}], "targets": ["5x"], "destination": str(out)}
-    c.post("/api/plugins/condensekit/batch/entries", json={"entry": entry})
-    started = c.post("/api/plugins/condensekit/batch/run")
-    assert started.status_code == 200, started.text
-    run = wait(c, started.json()["run"]["id"])
-    assert run["status"] == "completed"
-    first = Path(run["items"][0]["outputs"][0])
-    assert first.parent == out and first.suffix == ".md" and first.read_text() == "sum"
-    started = c.post("/api/plugins/condensekit/batch/run")
-    assert started.status_code == 200, started.text
-    run = wait(c, started.json()["run"]["id"])
-    second = Path(run["items"][0]["outputs"][0])
-    assert second != first and second.exists() and first.exists()
 
 
 def test_file_translation_creates_new_deliverable_and_skips_existing(tmp_path, monkeypatch):

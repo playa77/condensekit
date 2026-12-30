@@ -3,13 +3,17 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.7] — 2026-12-30
+
+Workbench clear queue action with confirmation for failed jobs.
 
 ### Added
 
 - **Clear queue** action in the Workbench task panel. It clears the batch queue immediately when
   queued tasks have no failed jobs, and otherwise warns about the failed jobs and requires explicit
   confirmation while preserving run history and saved outputs.
+  The action stays visually secondary to running tasks, and the confirmation states what will be
+  removed and what remains available.
 
 ## [1.0.0-rc.6] — 2026-12-30
 

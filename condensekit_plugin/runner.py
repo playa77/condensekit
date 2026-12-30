@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import logging
 import os
 import re
 import threading
@@ -56,7 +57,7 @@ from .output import allocate_daily_write, write_new
 from .paths import data_dir, ensure_private_dir, research_dir
 from .workspace import WorkStore
 
-_logger = __import__("logging").getLogger("condensekit")
+_logger = logging.getLogger("condensekit")
 
 
 def _now() -> str:
@@ -83,11 +84,13 @@ class BatchRunner:
         config_store: ConfigStore,
         *,
         on_change: Callable[[dict], None] | None = None,
+        child_env: Callable[[], dict[str, str]] | None = None,
     ) -> None:
         self.store = store
         self.work_store = work_store
         self.config_store = config_store
         self.on_change = on_change
+        self.child_env = child_env
         self._lock = threading.RLock()
         self._runs: dict[str, dict] = {}
         self._cancels: dict[str, threading.Event] = {}
@@ -673,6 +676,7 @@ class BatchRunner:
         result = run_hermes(
             command=config["hermes_command"], prompt=prompt, report_path=report_path,
             copy_to=copy_path, cancel=cancel, label=f"{prepared.display} @analysis",
+            env=self.child_env() if self.child_env is not None else None,
         )
         if result.cancelled:
             raise Cancelled("Hermes analysis cancelled")
@@ -708,6 +712,7 @@ class BatchRunner:
         result = run_hermes(
             command=config["hermes_command"], prompt=prompt, report_path=report_path,
             copy_to=copy_path, cancel=cancel, label=f"{prepared.display} @research",
+            env=self.child_env() if self.child_env is not None else None,
         )
         if result.cancelled:
             raise Cancelled("Hermes research cancelled")

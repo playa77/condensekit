@@ -3,6 +3,36 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+### Added
+
+- Native Hermes install instructions for Git installs, updates (`hermes plugins update condensekit`)
+  and migration from the one-command installer.
+- Hermes SDK `Plugin()` entry point, `dashboard_backend` router factory with per-request profile
+  services and `batch.changed` events for desktop updates.
+- Hermes-managed plugin settings and declared profile secrets, one-time legacy `config.json`
+  migration, write-only keys and log redaction.
+- Integrated Workbench UI with an Add toolbar, central task list, contextual task inspector, bulk
+  actions, Activity drawer (Current/History/Log), Editor view with Add to tasks, and folder access
+  release.
+- Per-task status/progress aggregation and partial-failure retry actions.
+
+### Changed
+
+- Analysis and research run under normal Hermes approval policy without `--yolo` or inherited
+  approval-bypass environment variables; children receive the scrubbed serving-profile environment.
+- Frontend build tooling moved under `scripts/` (`npm --prefix scripts ...`) so Git installs do not
+  prompt for Node dependencies and no `node_modules` is created at the plugin root.
+- The task queue accepts edits while a run is active; changes apply to the next run snapshot.
+- Installer documentation uses download-then-run examples instead of `curl | bash`.
+- Removed `/settings/reveal` and Reveal buttons; keys are write-only.
+
+### Fixed
+
+- Removed dynamic imports flagged by Hermes plugin security scanning and stale security-scan
+  cautions in docs.
+
 ## [1.0.0-rc.3] — 2026-12-30
 
 ### Fixed

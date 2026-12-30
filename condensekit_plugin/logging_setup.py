@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections import deque
 from datetime import datetime
@@ -19,7 +20,7 @@ class _PrivateRotatingFileHandler(RotatingFileHandler):
     def _open(self):  # type: ignore[no-untyped-def]
         stream = super()._open()
         try:
-            __import__("os").chmod(self.baseFilename, 0o600)
+            os.chmod(self.baseFilename, 0o600)
         except OSError:  # pragma: no cover
             pass
         return stream
@@ -82,7 +83,7 @@ def configure_logging(path: Path | None = None, debug: bool | None = None) -> lo
             logger.removeHandler(handler)
             handler.close()
         ensure_private_dir(target.parent)
-        level = logging.DEBUG if (debug if debug is not None else bool(__import__("os").environ.get("CONDENSEKIT_DEBUG"))) else logging.INFO
+        level = logging.DEBUG if (debug if debug is not None else bool(os.environ.get("CONDENSEKIT_DEBUG"))) else logging.INFO
         logger.setLevel(level)
         logger.propagate = False
         formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")

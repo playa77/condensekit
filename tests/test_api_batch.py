@@ -1,19 +1,16 @@
+import json
 import time
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from condensekit_plugin import runner as runner_module
-from condensekit_plugin.api import router
+from condensekit_plugin.config import EXA_SECRET_ENV, PROVIDER_SECRET_ENVS
 from condensekit_plugin.engine import SummaryResult
 from condensekit_plugin.errors import ModelAuthError
+from tests.fakes import make_client
 
 
 def client():
-    app = FastAPI()
-    app.include_router(router, prefix="/api/plugins/condensekit")
-    return TestClient(app)
+    return make_client()
 
 
 def add_key(c, provider="openrouter", key="sk-test-secret"):
@@ -53,12 +50,24 @@ def test_settings_never_return_or_log_keys_and_preserve_unedited_fields(tmp_path
     add_key(c, key="sk-rotated-secret")
     assert c.get("/api/plugins/condensekit/settings").json()["context_window_tokens"] == 64000
     assert c.get("/api/plugins/condensekit/settings").json()["last_web_url"] == "https://example.test/x"
-    revealed = c.post("/api/plugins/condensekit/settings/reveal", json={"target": "openrouter"})
-    assert revealed.json()["value"] == "sk-rotated-secret"
+    # Reveal was removed: keys are write-only and stored in Hermes profile secrets.
+    assert c.post("/api/plugins/condensekit/settings/reveal", json={"target": "openrouter"}).status_code == 404
+    services = c.dashboard_services.services  # type: ignore[attr-defined]
+    stored = json.dumps(services.settings.values)
+    assert "sk-rotated-secret" not in stored and "sk-test-secret" not in stored
+    assert services.secrets.values[PROVIDER_SECRET_ENVS["openrouter"]] == "sk-rotated-secret"
     # Validation failure keeps the prior good value.
     bad = c.put("/api/plugins/condensekit/settings", json={"providers": {"openrouter": {"model_id": "bare"}}})
     assert bad.status_code == 422 or bad.status_code == 400
     assert c.get("/api/plugins/condensekit/settings").json()["providers"]["openrouter"]["model_id"] == "z-ai/glm-5.3-flash"
+    # Clearing a key deletes it from secret storage.
+    cleared = c.put(
+        "/api/plugins/condensekit/settings",
+        json={"providers": {"openrouter": {"api_key": "", "clear_api_key": True}}},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["providers"]["openrouter"]["api_key_present"] is False
+    assert PROVIDER_SECRET_ENVS["openrouter"] not in services.secrets.values
 
 
 def test_batch_summary_writes_new_file_is_idempotent_and_keeps_source(tmp_path, monkeypatch):
@@ -138,7 +147,7 @@ def test_authentication_failure_halts_remaining_batch(tmp_path, monkeypatch):
     assert run["items"][1]["status"] == "cancelled"
 
 
-def test_batch_requires_key_advance_and_edit_refused_while_running(tmp_path, monkeypatch):
+def test_batch_requires_key_and_allows_queue_edits_during_active_run(tmp_path, monkeypatch):
     c = client()
     p = tmp_path / "x.txt"
     p.write_text("text")
@@ -154,12 +163,67 @@ def test_batch_requires_key_advance_and_edit_refused_while_running(tmp_path, mon
 
     monkeypatch.setattr(runner_module, "summarize", slow)
     run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
-    blocked = c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["10x"]}})
-    assert blocked.status_code == 409
+    added = c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p)}], "targets": ["10x"]}},
+    )
+    assert added.status_code == 200
+    added_id = added.json()["added"][0]["id"]
+    patched = c.patch(
+        f"/api/plugins/condensekit/batch/entries/{added_id}",
+        json={"operation": "translate", "language": "en"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["entry"]["operation"] == "translate"
+    ids = list(reversed([entry["id"] for entry in patched.json()["batch"]["entries"]]))
+    assert c.post("/api/plugins/condensekit/batch/reorder", json={"ids": ids}).status_code == 200
+    assert c.delete(f"/api/plugins/condensekit/batch/entries/{added_id}").status_code == 200
+    # The running batch was snapshotted before these edits and keeps its original work.
     c.post(f"/api/plugins/condensekit/runs/{run['id']}/cancel")
     gate.set()
     finished = wait_run(c, run["id"])
     assert finished["status"] in {"completed", "cancelled"}
+    assert (tmp_path / "x.5x.md").exists()
+    assert not (tmp_path / "x.10x.md").exists()
+
+
+def test_queue_operations_never_change_active_run_snapshot(tmp_path, monkeypatch):
+    calls = []
+
+    def slow(text, kind, targets, provider, **kwargs):
+        calls.append(list(targets))
+        return fake_summary(text, kind, targets, provider, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", slow)
+    c = client()
+    add_key(c)
+    p1 = tmp_path / "one.txt"
+    p2 = tmp_path / "two.txt"
+    p1.write_text("one")
+    p2.write_text("two")
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p1)}], "targets": ["5x"]}})
+    first_id = c.get("/api/plugins/condensekit/batch").json()["entries"][0]["id"]
+    gate = __import__("threading").Event()
+    original_slow = slow
+
+    def gated(*args, **kwargs):
+        gate.wait(2)
+        return original_slow(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "summarize", gated)
+    run = c.post("/api/plugins/condensekit/batch/run").json()["run"]
+    # Add, edit and clear while the run is active. Snapshot already has p1 @5x only.
+    c.post("/api/plugins/condensekit/batch/entries", json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(p2)}], "targets": ["20x"]}})
+    c.patch(f"/api/plugins/condensekit/batch/entries/{first_id}", json={"targets": ["10x"]})
+    c.post("/api/plugins/condensekit/batch/clear")
+    gate.set()
+    finished = wait_run(c, run["id"])
+    assert finished["status"] == "completed"
+    assert finished["items"][0]["targets"] == ["5x"]
+    assert (tmp_path / "one.5x.md").exists()
+    assert not (tmp_path / "one.10x.md").exists()
+    assert not (tmp_path / "two.20x.md").exists()
+    assert c.get("/api/plugins/condensekit/batch").json()["entries"] == []
 
 
 def test_research_without_app_key_uses_stub_child_and_copies_verified_report(tmp_path):

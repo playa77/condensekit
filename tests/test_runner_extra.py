@@ -1,19 +1,14 @@
 import time
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from condensekit_plugin import runner as runner_module
 from condensekit_plugin.acquisition import TranscriptResult, WebPage
-from condensekit_plugin.api import router
 from condensekit_plugin.engine import SummaryResult, TransformResult
+from tests.fakes import make_client
 
 
 def client():
-    app = FastAPI()
-    app.include_router(router, prefix="/api/plugins/condensekit")
-    return TestClient(app)
+    return make_client()
 
 
 def key(c):

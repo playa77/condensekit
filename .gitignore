@@ -30,3 +30,6 @@ research/
 .vscode/
 *.swp
 .DS_Store
+
+# Superagent worktrees
+.worktrees/

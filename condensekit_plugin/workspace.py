@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import threading
 import time
@@ -18,7 +19,7 @@ from .llm import ProviderSettings
 from .output import write_private_replace
 from .paths import data_dir, ensure_private_dir
 
-_logger = __import__("logging").getLogger("condensekit")
+_logger = logging.getLogger("condensekit")
 
 
 def _now() -> str:

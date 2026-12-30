@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -12,13 +14,16 @@ from .batch_store import BatchStore
 from .config import DEFAULTS, ConfigStore, validate_config
 from .errors import BusyError, CondenseError, ConfigError, ValidationError
 from .extraction import extract_file
+from .hermes_delegate import fallback_child_env
 from .llm import ProviderSettings
 from .logging_setup import configure_logging, current_seq, recent_logs
-from .paths import data_dir, ensure_private_dir
+from .paths import config_path, data_dir, ensure_private_dir
 from .runner import BatchRunner
 from .workspace import QuickManager, WorkStore
 
 MODEL_OPERATIONS = {"translate", "proofread", "suggest"}
+
+_logger = logging.getLogger("condensekit")
 
 
 def _mask(value: str) -> str:
@@ -30,14 +35,21 @@ def _mask(value: str) -> str:
 
 
 class Service:
-    def __init__(self) -> None:
-        self.config_store = ConfigStore()
+    def __init__(self, services: Any, *, legacy_config_path: Path | None = None) -> None:
+        self.services = services
+        self.settings = services.settings
+        self.secrets = services.secrets
+        self.events = getattr(services, "events", None)
+        self.config_store = ConfigStore(
+            self.settings,
+            self.secrets,
+            legacy_path=legacy_config_path if legacy_config_path is not None else config_path(),
+        )
         self.config_error = ""
         try:
             self.config = self.config_store.load()
         except ConfigError as exc:
-            # Do not silently overwrite a corrupt config (it may contain keys).
-            # The UI offers an explicit reset through the settings endpoint.
+            # Do not silently overwrite a corrupt config; the UI offers an explicit reset.
             self.config_error = str(exc)
             self.config = validate_config(copy.deepcopy(DEFAULTS))
         configure_logging()
@@ -52,6 +64,7 @@ class Service:
             self.work_store,
             self.config_store,
             on_change=self._broadcast,
+            child_env=self._child_env,
         )
 
     def reload_config(self) -> None:
@@ -62,16 +75,26 @@ class Service:
             raise ConfigError("Configuration is unreadable; reset it in Settings to continue")
 
     def _broadcast(self, run: dict) -> None:
+        if self.events is None:
+            return
         try:
-            from hermes_cli.plugin_events import broadcast_plugin_event
-
-            broadcast_plugin_event(
-                "condensekit",
+            self.events.emit(
                 "batch.changed",
                 {"run_id": run["id"], "status": run["status"], "counts": run["counts"]},
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Could not emit batch.changed event: %s", exc)
+
+    def _child_env(self) -> dict[str, str]:
+        process_env = getattr(self.services, "process_env", None)
+        if callable(process_env):
+            try:
+                env = process_env(())
+                if isinstance(env, dict):
+                    return {str(k): str(v) for k, v in env.items()}
+            except Exception as exc:
+                _logger.warning("Could not build Hermes child environment: %s", exc)
+        return fallback_child_env()
 
     def provider_settings(self, config: dict) -> ProviderSettings | None:
         provider_id = config["active_provider"]
@@ -143,16 +166,6 @@ class Service:
         self.config = updated
         return self.public_config()
 
-    def reveal_key(self, target: str) -> str:
-        if self.config_error:
-            raise ConfigError("Configuration is unreadable; reset it before revealing keys")
-        config = self.config_store.load()
-        if target == "exa":
-            return config.get("exa_api_key", "")
-        if target in config["providers"]:
-            return config["providers"][target].get("api_key", "")
-        raise ValidationError("Unknown secret target")
-
     def assert_idle(self) -> None:
         active_id = self.runner.active_id
         if active_id is None:
@@ -200,7 +213,6 @@ class Service:
         return run
 
     def add_entries(self, body: dict) -> dict:
-        self.assert_idle()
         items = body.get("entries") if "entries" in body else [body.get("entry", body)]
         if not isinstance(items, list) or not items:
             raise ValidationError("No batch entries supplied")
@@ -289,19 +301,48 @@ class Service:
         return recent_logs(after=max(0, after), limit=max(1, min(1000, limit)))
 
 
-_SERVICE: Service | None = None
-_SERVICE_LOCK = __import__("threading").Lock()
+class ServiceRegistry:
+    """One Service per Hermes profile/activation, bound to request-scoped Services."""
 
+    def __init__(self, dashboard_services: Any) -> None:
+        self._dashboard_services = dashboard_services
+        self._services: dict[tuple[str, str, str], Service] = {}
+        self._lock = threading.Lock()
 
-def get_service() -> Service:
-    global _SERVICE
-    with _SERVICE_LOCK:
-        if _SERVICE is None:
-            _SERVICE = Service()
-        return _SERVICE
+    @staticmethod
+    def _key(services: Any) -> tuple[str, str, str]:
+        profile = getattr(services, "profile", "") or ""
+        try:
+            home = str(services.profile_home)
+        except Exception:
+            home = ""
+        try:
+            data = str(services.data_dir)
+        except Exception:
+            data = ""
+        return (str(profile), home, data)
 
+    @staticmethod
+    def _alive(services: Any) -> bool:
+        try:
+            probe = getattr(services, "profile", None)
+            if probe is not None and not callable(probe):
+                return True
+            settings = getattr(services, "settings", None)
+            if settings is not None:
+                settings.get("__condensekit_probe__")
+            return True
+        except Exception:
+            return False
 
-def reset_service() -> None:
-    global _SERVICE
-    with _SERVICE_LOCK:
-        _SERVICE = None
+    def get(self) -> Service:
+        bound = self._dashboard_services.services
+        key = self._key(bound)
+        with self._lock:
+            service = self._services.get(key)
+            if service is not None and not self._alive(service.services):
+                service = None
+            if service is None:
+                service = Service(bound)
+                self._services[key] = service
+            return service

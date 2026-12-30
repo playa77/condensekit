@@ -173,8 +173,10 @@ class BatchStore:
             for index, entry in enumerate(entries):
                 if entry["id"] == entry_id:
                     merged = {**entry, **patch, "id": entry_id, "created_at": entry.get("created_at")}
-                    entries[index] = validate_entry(merged)
-                    return self._commit(entries)
+                    clean = validate_entry(merged)
+                    entries[index] = clean
+                    self._commit(entries)
+                    return copy.deepcopy(clean)
             raise CondenseError(f"Unknown batch entry: {entry_id}")
 
     def remove(self, entry_id: str) -> dict:

@@ -1,0 +1,697 @@
+import { host, useValue } from '@hermes/plugin-sdk'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { createApi } from './api.js'
+import { ActivityDrawer } from './components/ActivityDrawer.jsx'
+import { EditorView } from './components/EditorView.jsx'
+import { SettingsPanel } from './components/SettingsPanel.jsx'
+import { SourcePickerDialog, WebSourceDialog } from './components/SourcePickerDialog.jsx'
+import { TaskInspector } from './components/TaskInspector.jsx'
+import { TaskList } from './components/TaskList.jsx'
+import {
+  activityBadgeLabel,
+  buildBulkDestinationPatches,
+  errorMessage,
+  mergeLogEntries,
+  quickStatusLabel,
+  runProgress
+} from './helpers.js'
+
+export function Workbench({ ctx }) {
+  const viewport = useValue(host.state.viewport)
+  const api = useMemo(() => createApi(ctx), [ctx])
+  const [boot, setBoot] = useState(null)
+  const [workdocs, setWorkdocs] = useState([])
+  const [logs, setLogs] = useState([])
+  const [connError, setConnError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [actionStatus, setActionStatus] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [runBusy, setRunBusy] = useState(false)
+  const [quickActive, setQuickActive] = useState(false)
+  const [resetArmed, setResetArmed] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [activeDialog, setActiveDialog] = useState('')
+  const [activityOpen, setActivityOpen] = useState(false)
+  const [view, setView] = useState('workbench')
+  const [editorOpenNewSignal, setEditorOpenNewSignal] = useState(0)
+
+  const aliveRef = useRef(false)
+  const pollBusyRef = useRef(false)
+  const logsBusyRef = useRef(false)
+  const logCursorRef = useRef(0)
+  const logLinesRef = useRef([])
+  const lastLogSeqRef = useRef(-1)
+
+  const fetchLogs = useCallback(async () => {
+    if (logsBusyRef.current) return
+    logsBusyRef.current = true
+    try {
+      const result = await api.getLogs(logCursorRef.current, 300)
+      if (!aliveRef.current) return
+      const lines = Array.isArray(result?.lines) ? result.lines : []
+      const merged = mergeLogEntries(logLinesRef.current, lines, logCursorRef.current, 500)
+      const cursorBefore = logCursorRef.current
+      logLinesRef.current = merged.lines
+      logCursorRef.current = merged.cursor
+      if (merged.added === 0 && typeof result?.next === 'number' && result.next > logCursorRef.current) {
+        logCursorRef.current = result.next
+      }
+      if (merged.added > 0 || merged.cursor !== cursorBefore) {
+        setLogs(merged.lines)
+      }
+    } catch {
+      // The log endpoint is supplementary; the next poll retries.
+    } finally {
+      logsBusyRef.current = false
+    }
+  }, [api])
+
+  const refreshBootstrap = useCallback(async () => {
+    if (pollBusyRef.current) return
+    pollBusyRef.current = true
+    try {
+      const data = await api.bootstrap()
+      if (!aliveRef.current) return
+      setBoot(data)
+      setConnError('')
+      if (Array.isArray(data.workdocs)) setWorkdocs(data.workdocs)
+      let needLogs = false
+      if (typeof data.log_seq === 'number') {
+        if (data.log_seq < logCursorRef.current) {
+          logCursorRef.current = 0
+          logLinesRef.current = []
+          setLogs([])
+          needLogs = true
+        }
+        if (data.log_seq !== lastLogSeqRef.current) needLogs = true
+        lastLogSeqRef.current = data.log_seq
+        if (logCursorRef.current < data.log_seq) needLogs = true
+      }
+      if (needLogs) await fetchLogs()
+    } catch (err) {
+      if (aliveRef.current) setConnError(errorMessage(err))
+    } finally {
+      pollBusyRef.current = false
+    }
+  }, [api, fetchLogs])
+
+  const refreshWorkdocs = useCallback(async () => {
+    try {
+      const result = await api.listWorkdocs()
+      if (aliveRef.current && Array.isArray(result?.documents)) setWorkdocs(result.documents)
+    } catch {
+      // Bootstrap polling will refresh the list when available.
+    }
+  }, [api])
+
+  useEffect(() => {
+    aliveRef.current = true
+    void refreshBootstrap()
+    return () => {
+      aliveRef.current = false
+    }
+  }, [refreshBootstrap])
+
+  useEffect(() => {
+    const handler = () => {
+      void refreshBootstrap()
+    }
+    if (typeof ctx.onEvent === 'function') {
+      return ctx.onEvent('plugin.condensekit.batch.changed', handler)
+    }
+    if (host && typeof host.onEvent === 'function') {
+      return host.onEvent('plugin.condensekit.batch.changed', handler)
+    }
+    return undefined
+  }, [ctx, refreshBootstrap])
+
+  const activeRun = boot?.active_run || null
+  const lastRun = boot?.last_run || null
+  const runRunning = Boolean(activeRun && activeRun.status === 'running')
+  const bootQuickActive = Boolean(
+    (boot?.quick_jobs || []).some(job => job.status === 'queued' || job.status === 'running')
+  )
+  const fastPolling = runRunning || quickActive || bootQuickActive
+  const pollMs = fastPolling ? 1500 : 4000
+
+  useEffect(() => {
+    const dispose = ctx.setInterval(() => {
+      void refreshBootstrap()
+    }, pollMs)
+    return () => {
+      if (typeof dispose === 'function') dispose()
+    }
+  }, [ctx, pollMs, refreshBootstrap])
+
+  const entries = useMemo(() => boot?.batch?.entries || [], [boot?.batch?.entries])
+
+  useEffect(() => {
+    const ids = new Set(entries.map(entry => entry.id))
+    setSelectedIds(prev => {
+      const next = new Set([...prev].filter(id => ids.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [entries])
+
+  const persistSetting = useCallback(
+    patch => {
+      void api.saveSettings(patch).catch(() => {
+        // Selection persistence is best-effort; a later Settings save will not reset it.
+      })
+    },
+    [api]
+  )
+
+  async function requestFolder() {
+    setActionError('')
+    try {
+      const result = await ctx.files.requestFolder()
+      if (!result || !result.ok) {
+        setActionError(result?.message || result?.error || 'Could not choose folder')
+        return null
+      }
+      if (!result.folder) return null
+      persistSetting({ last_folder: result.folder.path })
+      return result.folder
+    } catch (err) {
+      setActionError(errorMessage(err) || 'Could not choose folder')
+      return null
+    }
+  }
+
+  function updateBatch(batch) {
+    if (!batch) return
+    setBoot(prev => (prev ? { ...prev, batch } : prev))
+  }
+
+  function selectAll() {
+    setSelectedIds(prev => {
+      const allSelected = entries.length > 0 && entries.every(entry => prev.has(entry.id))
+      return allSelected ? new Set() : new Set(entries.map(entry => entry.id))
+    })
+  }
+
+  function toggleSelect(id) {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function selectTask(id) {
+    setSelectedIds(new Set([id]))
+  }
+
+  async function addTask(entry, { select = true } = {}) {
+    setActionError('')
+    setActionStatus('')
+    const result = await api.addEntry(entry)
+    if (result?.batch) updateBatch(result.batch)
+    const added = result?.added?.[0]
+    if (select && added) setSelectedIds(new Set([added.id]))
+    return added
+  }
+
+  async function addTaskFromDialog(entry) {
+    await addTask(entry)
+    setView('workbench')
+    setActionStatus(`Added task with ${entry.sources.length} source${entry.sources.length === 1 ? '' : 's'}.`)
+  }
+
+  function handleEditorTaskAdded(result) {
+    if (result?.batch) updateBatch(result.batch)
+    const added = result?.added?.[0]
+    if (added) setSelectedIds(new Set([added.id]))
+  }
+
+  async function applyEntryPatch(entryId, patch) {
+    const result = await api.updateEntry(entryId, patch)
+    if (result?.batch) updateBatch(result.batch)
+    setActionStatus('Task changes saved.')
+    return result?.entry || null
+  }
+
+  async function removeEntry(entryId) {
+    setActionError('')
+    try {
+      const result = await api.deleteEntry(entryId)
+      if (result?.batch) updateBatch(result.batch)
+      setSelectedIds(prev => {
+        if (!prev.has(entryId)) return prev
+        const next = new Set(prev)
+        next.delete(entryId)
+        return next
+      })
+      setActionStatus('Task removed.')
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  async function removeSelected() {
+    const ids = [...selectedIds]
+    if (!ids.length) return
+    setActionError('')
+    try {
+      let lastBatch = null
+      for (const id of ids) {
+        const result = await api.deleteEntry(id)
+        if (result?.batch) lastBatch = result.batch
+      }
+      if (lastBatch) updateBatch(lastBatch)
+      setSelectedIds(new Set())
+      setActionStatus(`${ids.length} task${ids.length === 1 ? '' : 's'} removed.`)
+    } catch (err) {
+      setActionError(errorMessage(err))
+      void refreshBootstrap()
+    }
+  }
+
+  async function moveEntry(entryId, direction) {
+    const index = entries.findIndex(entry => entry.id === entryId)
+    const target = direction === 'up' ? index - 1 : index + 1
+    if (index < 0 || target < 0 || target >= entries.length) return
+    const ids = entries.map(entry => entry.id)
+    const [moving] = ids.splice(index, 1)
+    ids.splice(target, 0, moving)
+    await reorderIds(ids)
+  }
+
+  async function reorderIds(ids) {
+    setActionError('')
+    try {
+      const result = await api.reorderBatch(ids)
+      if (result?.batch) updateBatch(result.batch)
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  async function reorderByDrop(sourceId, targetId) {
+    const ids = entries.map(entry => entry.id)
+    const sourceIndex = ids.indexOf(sourceId)
+    const targetIndex = ids.indexOf(targetId)
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return
+    const [moving] = ids.splice(sourceIndex, 1)
+    ids.splice(targetIndex, 0, moving)
+    await reorderIds(ids)
+  }
+
+  async function applyBulkOperation(patches) {
+    setActionError('')
+    try {
+      let lastBatch = null
+      for (const item of patches) {
+        const result = await api.updateEntry(item.id, item.patch)
+        if (result?.batch) lastBatch = result.batch
+      }
+      if (lastBatch) updateBatch(lastBatch)
+      setActionStatus(`Updated ${patches.length} task${patches.length === 1 ? '' : 's'}.`)
+    } catch (err) {
+      setActionError(errorMessage(err))
+      throw err
+    }
+  }
+
+  async function bulkSetDestination(destinationPath) {
+    setActionError('')
+    try {
+      const selected = entries.filter(item => selectedIds.has(item.id))
+      const patches = buildBulkDestinationPatches(selected, destinationPath)
+      let lastBatch = null
+      for (const item of patches) {
+        const result = await api.updateEntry(item.id, item.patch)
+        if (result?.batch) lastBatch = result.batch
+      }
+      if (lastBatch) updateBatch(lastBatch)
+      setActionStatus(`Output folder set for ${patches.length} task${patches.length === 1 ? '' : 's'}.`)
+    } catch (err) {
+      setActionError(errorMessage(err))
+      throw err
+    }
+  }
+
+  async function bulkSetDestinationPrompt() {
+    try {
+      const folder = await requestFolder()
+      if (!folder) return
+      await bulkSetDestination(folder.path)
+    } catch {
+      // Error is shown in the main alert.
+    }
+  }
+
+  async function runBatch() {
+    if (runBusy) return
+    setRunBusy(true)
+    setActionError('')
+    setActionStatus('')
+    try {
+      const result = await api.runBatch()
+      if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
+      setActionStatus('Run started.')
+      void refreshBootstrap()
+    } catch (err) {
+      setActionError(errorMessage(err))
+    } finally {
+      setRunBusy(false)
+    }
+  }
+
+  async function cancelRun(runId) {
+    const id = runId || boot?.active_run?.id
+    if (!id || runBusy) return
+    setRunBusy(true)
+    setActionError('')
+    try {
+      const result = await api.cancelRun(id)
+      if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
+      setActionStatus('Cancellation requested.')
+      void refreshBootstrap()
+    } catch (err) {
+      setActionError(errorMessage(err))
+    } finally {
+      setRunBusy(false)
+    }
+  }
+
+  async function retryFailed(runId) {
+    if (!runId || runBusy) return
+    setRunBusy(true)
+    setActionError('')
+    try {
+      const retried = await api.retryFailed(runId)
+      if (retried?.batch) updateBatch(retried.batch)
+      const result = await api.runBatch()
+      if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
+      setActionStatus('Failed items re-queued and run started.')
+      void refreshBootstrap()
+    } catch (err) {
+      setActionError(errorMessage(err))
+      void refreshBootstrap()
+    } finally {
+      setRunBusy(false)
+    }
+  }
+
+  async function revealPath(path) {
+    try {
+      const ok = await ctx.os.revealPath(path)
+      if (!ok) setActionError(`Could not show ${path} in folder.`)
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  function clearLogs() {
+    logLinesRef.current = []
+    setLogs([])
+  }
+
+  async function resetCorruptConfiguration() {
+    setResetArmed(false)
+    setActionError('')
+    try {
+      const saved = await api.resetSettings()
+      setBoot(prev => (prev ? { ...prev, settings: saved, config_error: '' } : prev))
+      setActionStatus('Configuration reset to defaults. Enter provider keys in Settings.')
+      void refreshBootstrap()
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  function openWriteText() {
+    setView('editor')
+    setEditorOpenNewSignal(value => value + 1)
+  }
+
+  const settings = boot?.settings || null
+  const providers = settings?.providers || {}
+  const activeProviderId = settings?.active_provider || 'openrouter'
+  const activeProfile = providers[activeProviderId] || {}
+  const activeLabel = activeProfile.label || activeProviderId
+  const keyReady = Boolean(activeProfile.api_key_present)
+  const quickJobs = boot?.quick_jobs || []
+  const activeQuickJob = quickJobs.find(job => job.status === 'queued' || job.status === 'running') || null
+  const progress = runProgress(activeRun)
+  const badge = activityBadgeLabel(activeRun, lastRun, quickJobs)
+  let stateText = 'Connecting…'
+  let stateTone = 'warn'
+  if (connError) {
+    stateText = 'Connection error'
+    stateTone = 'error'
+  } else if (!boot) {
+    stateText = 'Connecting…'
+  } else if (boot.config_error || settings?.config_error) {
+    stateText = 'Configuration error'
+    stateTone = 'error'
+  } else if (runRunning) {
+    stateText = `Working · ${progress.processed}/${progress.total}`
+    stateTone = 'accent'
+  } else if (quickActive || bootQuickActive) {
+    stateText = `Working · ${quickStatusLabel(activeQuickJob) || 'Quick operation'}`
+    stateTone = 'accent'
+  } else if (!keyReady) {
+    stateText = 'Provider key missing'
+    stateTone = 'warn'
+  } else {
+    stateText = 'Ready'
+    stateTone = 'ok'
+  }
+  const selectedEntries = entries.filter(entry => selectedIds.has(entry.id))
+  const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null
+  const narrow = Boolean(viewport && (viewport.narrow || (typeof viewport.width === 'number' && viewport.width < 760)))
+
+  return (
+    <div className="ck-root" data-narrow={narrow ? 'true' : 'false'}>
+      <header className="ck-header">
+        <div className="ck-title-wrap">
+          <div className="ck-title-row">
+            <h1 className="ck-title">Condense</h1>
+            <span className="ck-chip" data-tone={stateTone}>{stateText}</span>
+          </div>
+          <div className="ck-view-tabs" role="tablist" aria-label="Condense views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'workbench' ? 'true' : 'false'}
+              className="ck-tab"
+              data-active={view === 'workbench' ? 'true' : 'false'}
+              onClick={() => setView('workbench')}
+            >
+              Workbench
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'editor' ? 'true' : 'false'}
+              className="ck-tab"
+              data-active={view === 'editor' ? 'true' : 'false'}
+              onClick={() => setView('editor')}
+            >
+              Editor
+            </button>
+          </div>
+        </div>
+        <div className="ck-toolbar">
+          <button
+            type="button"
+            className="ck-btn"
+            onClick={() => setActivityOpen(true)}
+            aria-label={badge ? `Open activity, ${badge}` : 'Open activity'}
+          >
+            Activity
+            {badge ? <span className="ck-badge">{badge}</span> : null}
+          </button>
+          <button type="button" className="ck-btn" onClick={() => setSettingsOpen(true)} disabled={!settings}>
+            Settings
+          </button>
+        </div>
+      </header>
+
+      <div className="ck-status-line" role="status" aria-live="polite">
+        {actionStatus}
+      </div>
+      {connError ? (
+        <div className="ck-alert" role="alert" data-kind="error">
+          Connection error: {connError}
+        </div>
+      ) : null}
+      {actionError ? (
+        <div className="ck-alert" role="alert" data-kind="error">
+          {actionError}
+        </div>
+      ) : null}
+      {boot?.config_error || settings?.config_error ? (
+        <div className="ck-alert" role="alert" data-kind="error">
+          <strong>Configuration could not be read.</strong>{' '}
+          {boot?.config_error || settings?.config_error} The stored configuration has not been overwritten.
+          {!resetArmed ? (
+            <button type="button" className="ck-btn" data-size="small" onClick={() => setResetArmed(true)}>
+              Reset to defaults…
+            </button>
+          ) : (
+            <>
+              {' '}Reset discards the unreadable configuration and all stored keys.{' '}
+              <button type="button" className="ck-btn" data-variant="danger" data-size="small" onClick={() => void resetCorruptConfiguration()}>
+                Confirm reset
+              </button>
+              <button type="button" className="ck-btn" data-size="small" onClick={() => setResetArmed(false)}>
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      ) : boot && !keyReady ? (
+        <div className="ck-alert" data-kind="warn" role="status">
+          No API key is stored for {activeLabel}. <button type="button" className="ck-btn" data-size="small" onClick={() => setSettingsOpen(true)}>Open settings</button>
+        </div>
+      ) : null}
+
+      {!boot ? (
+        <div className="ck-empty">{connError ? 'Could not load the CondenseKit backend.' : 'Loading CondenseKit…'}</div>
+      ) : (
+        <>
+          {view === 'editor' && runRunning ? (
+            <div className="ck-run-strip" aria-live="polite">
+              <div className="ck-row ck-row-between ck-row-wrap">
+                <span>Working · {progress.summary}</span>
+                <div className="ck-row ck-row-wrap">
+                  <button type="button" className="ck-btn" data-size="small" onClick={() => setActivityOpen(true)}>
+                    Open activity
+                  </button>
+                  <button type="button" className="ck-btn" data-size="small" data-variant="danger" onClick={() => void cancelRun()} disabled={runBusy}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+              <progress className="ck-progress" max={Math.max(1, progress.total)} value={progress.processed} aria-label="Run progress" />
+            </div>
+          ) : null}
+
+          {view === 'editor' ? (
+            <EditorView
+              ctx={ctx}
+              api={api}
+              workdocs={workdocs}
+              setWorkdocs={setWorkdocs}
+              refreshWorkdocs={refreshWorkdocs}
+              onQuickActiveChange={setQuickActive}
+              onTaskAdded={handleEditorTaskAdded}
+              onPickFolder={requestFolder}
+              lastFolder={settings?.last_folder || ''}
+              openNewSignal={editorOpenNewSignal}
+            />
+          ) : (
+            <>
+              <div className="ck-add-toolbar" role="toolbar" aria-label="Add to tasks">
+                <button type="button" className="ck-btn" onClick={() => setActiveDialog('files')}>Add files…</button>
+                <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
+                <button type="button" className="ck-btn" onClick={() => setActiveDialog('web')}>Add web page…</button>
+                <button type="button" className="ck-btn" onClick={() => setActiveDialog('youtube')}>Add YouTube…</button>
+                <button type="button" className="ck-btn" onClick={openWriteText}>Write text</button>
+              </div>
+              <div className="ck-workbench-grid">
+                <TaskList
+                  entries={entries}
+                  selectedIds={selectedIds}
+                  activeRun={activeRun}
+                  lastRun={lastRun}
+                  runRunning={runRunning}
+                  runBusy={runBusy}
+                  onToggleSelect={toggleSelect}
+                  onSelectAll={selectAll}
+                  onSelectTask={selectTask}
+                  onMove={(id, direction) => void moveEntry(id, direction)}
+                  onReorder={(sourceId, targetId) => void reorderByDrop(sourceId, targetId)}
+                  onRemove={id => void removeEntry(id)}
+                  onRemoveSelected={() => void removeSelected()}
+                  onBulkDestination={() => void bulkSetDestinationPrompt()}
+                  onRun={() => void runBatch()}
+                  onCancelRun={() => void cancelRun()}
+                  onRetryFailed={id => void retryFailed(id)}
+                  onRevealPath={path => void revealPath(path)}
+                  onOpenActivity={() => setActivityOpen(true)}
+                  onAddAction={setActiveDialog}
+                  onWriteText={openWriteText}
+                />
+                <TaskInspector
+                  selectedEntries={selectedEntries}
+                  entry={singleEntry}
+                  onApply={applyEntryPatch}
+                  onRemove={id => void removeEntry(id)}
+                  onRemoveSelected={() => void removeSelected()}
+                  onBulkOperation={applyBulkOperation}
+                  onBulkDestination={bulkSetDestination}
+                  onPickFolder={requestFolder}
+                />
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {(activeDialog === 'files' || activeDialog === 'folder') ? (
+        <SourcePickerDialog
+          key={`picker-${activeDialog}`}
+          mode={activeDialog}
+          ctx={ctx}
+          extensions={boot?.extensions}
+          lastFolder={settings?.last_folder || ''}
+          onClose={() => setActiveDialog('')}
+          onAddTask={addTaskFromDialog}
+          onRememberFolder={folder => persistSetting({ last_folder: folder.path })}
+        />
+      ) : null}
+      {(activeDialog === 'web' || activeDialog === 'youtube') ? (
+        <WebSourceDialog
+          key={`web-${activeDialog}`}
+          kind={activeDialog}
+          settings={settings}
+          onClose={() => setActiveDialog('')}
+          onAddTask={addTaskFromDialog}
+          onPickFolder={requestFolder}
+          onPersistSetting={persistSetting}
+        />
+      ) : null}
+
+      {settingsOpen && settings ? (
+        <SettingsPanel
+          dialog
+          api={api}
+          initialSettings={settings}
+          idPrefix="ck-settings-dialog"
+          headingId="ck-settings-dialog-title"
+          onClose={() => setSettingsOpen(false)}
+          onSaved={saved => {
+            setBoot(prev => (prev ? { ...prev, settings: saved } : prev))
+            setSettingsOpen(false)
+            setActionError('')
+            setActionStatus('Settings saved.')
+          }}
+        />
+      ) : null}
+
+      <ActivityDrawer
+        open={activityOpen}
+        onClose={() => setActivityOpen(false)}
+        api={api}
+        activeRun={activeRun}
+        lastRun={lastRun}
+        recentRuns={boot?.recent_runs || []}
+        entries={entries}
+        quickJobs={quickJobs}
+        logs={logs}
+        onClearLogs={clearLogs}
+        onCancelRun={id => void cancelRun(id)}
+        onRetryFailed={id => void retryFailed(id)}
+        onRevealPath={path => void revealPath(path)}
+        runBusy={runBusy}
+      />
+    </div>
+  )
+}

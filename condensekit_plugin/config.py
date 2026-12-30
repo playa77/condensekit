@@ -5,15 +5,13 @@ from __future__ import annotations
 import copy
 import json
 import os
-import tempfile
 import threading
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from .errors import ConfigError, ValidationError
-from .paths import config_path, ensure_private_dir
+from .paths import config_path
 from .redaction import SECRETS
 
 DEFAULT_PROVIDERS: dict[str, dict[str, str]] = {
@@ -163,65 +161,160 @@ def migrate_config(raw: Any) -> dict[str, Any]:
     return validated
 
 
-@dataclass
-class ConfigStore:
-    path: Path = field(default_factory=config_path)
-    _data: dict[str, Any] | None = None
-    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+PROVIDER_SECRET_ENVS = {
+    "openrouter": "CONDENSEKIT_OPENROUTER_API_KEY",
+    "opencode_go": "CONDENSEKIT_OPENCODE_GO_API_KEY",
+}
+EXA_SECRET_ENV = "CONDENSEKIT_EXA_API_KEY"
+SECRET_ENV_NAMES = (*PROVIDER_SECRET_ENVS.values(), EXA_SECRET_ENV)
 
-    def load(self) -> dict[str, Any]:
-        with self._lock:
-            if self._data is not None:
-                return copy.deepcopy(self._data)
-            if not self.path.exists():
-                data = validate_config(copy.deepcopy(DEFAULTS))
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                ensure_private_dir(self.path.parent)
-                os.chmod(self.path.parent, 0o700)
-                self._write(data)
-                self._data = data
-                self._register_secrets(data)
-                return copy.deepcopy(data)
-            try:
-                raw = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise ConfigError(f"Cannot read configuration at {self.path}: {exc}") from exc
-            data = migrate_config(raw)
-            # Repair permissions on pre-existing or copied-in configuration files.
-            try:
-                ensure_private_dir(self.path.parent)
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
-            self._data = data
-            self._register_secrets(data)
-            return copy.deepcopy(data)
+
+def _without_secrets(data: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(data)
+    out.pop("exa_api_key", None)
+    providers = out.get("providers")
+    if isinstance(providers, dict):
+        for profile in providers.values():
+            if isinstance(profile, dict):
+                profile.pop("api_key", None)
+    return out
+
+
+def _scrub_legacy_file(path: Path, raw: Any) -> None:
+    """Remove key material from a legacy config file that could not be unlinked."""
+    scrubbed = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+    scrubbed.pop("exa_api_key", None)
+    scrubbed.pop("api_key", None)
+    providers = scrubbed.get("providers")
+    if isinstance(providers, dict):
+        for profile in providers.values():
+            if isinstance(profile, dict):
+                profile.pop("api_key", None)
+    path.write_text(json.dumps(scrubbed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+class ConfigStore:
+    """Hermes-managed configuration: non-secrets in plugin settings, keys in profile secrets."""
+
+    def __init__(self, settings: Any, secrets: Any, legacy_path: Path | None = None) -> None:
+        self.settings = settings
+        self.secrets = secrets
+        self.legacy_path = Path(legacy_path) if legacy_path is not None else config_path()
+        self._lock = threading.RLock()
+
+    def _read_settings(self) -> Any:
+        try:
+            raw = self.settings.get("config")
+        except Exception as exc:
+            raise ConfigError(f"Cannot read plugin configuration: {exc}") from exc
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise ConfigError("Configuration is not a JSON object")
+        return copy.deepcopy(raw)
+
+    def _write_settings(self, data: dict[str, Any]) -> None:
+        try:
+            self.settings.set("config", _without_secrets(data))
+        except Exception as exc:
+            raise ConfigError(f"Cannot save plugin configuration: {exc}") from exc
+
+    def _read_secret(self, env_name: str) -> str | None:
+        try:
+            value = self.secrets.get(env_name)
+        except Exception as exc:
+            raise ConfigError(f"Cannot read stored secret {env_name}: {exc}") from exc
+        return value if isinstance(value, str) and value else None
+
+    def _write_secret(self, env_name: str, value: str) -> None:
+        try:
+            self.secrets.set(env_name, value)
+        except Exception as exc:
+            raise ConfigError(f"Cannot store secret {env_name}: {exc}") from exc
+        SECRETS.add(value)
+
+    def _delete_secret(self, env_name: str) -> None:
+        try:
+            self.secrets.delete(env_name)
+        except Exception as exc:
+            raise ConfigError(f"Cannot clear secret {env_name}: {exc}") from exc
 
     def _register_secrets(self, data: dict[str, Any]) -> None:
         SECRETS.add(data.get("exa_api_key"))
         for profile in data.get("providers", {}).values():
             SECRETS.add(profile.get("api_key"))
 
-    def _write(self, data: dict[str, Any]) -> None:
-        payload = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8") + b"\n"
-        fd, tmp = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=str(self.path.parent))
+    def _merge_secrets(self, raw: dict[str, Any]) -> dict[str, Any]:
+        data = copy.deepcopy(raw)
+        providers = data.get("providers")
+        if not isinstance(providers, dict):
+            providers = {}
+        for provider_id, env_name in PROVIDER_SECRET_ENVS.items():
+            value = self._read_secret(env_name)
+            if value is None:
+                continue
+            slot = providers.get(provider_id)
+            if slot is None:
+                slot = {}
+            elif not isinstance(slot, dict):
+                continue
+            else:
+                slot = copy.deepcopy(slot)
+            slot["api_key"] = value
+            providers[provider_id] = slot
+        if providers:
+            data["providers"] = providers
+        exa = self._read_secret(EXA_SECRET_ENV)
+        if exa is not None:
+            data["exa_api_key"] = exa
+        return data
+
+    def _migrate_legacy(self) -> dict[str, Any] | None:
+        path = self.legacy_path
+        if not path.is_file():
+            return None
         try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.path)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ConfigError(f"Cannot read configuration at {path}: {exc}") from exc
+        data = migrate_config(raw)
+        self._write_settings(data)
+        for provider_id, env_name in PROVIDER_SECRET_ENVS.items():
+            value = data["providers"][provider_id].get("api_key", "")
+            if value:
+                self._write_secret(env_name, value)
+        if data.get("exa_api_key"):
+            self._write_secret(EXA_SECRET_ENV, data["exa_api_key"])
         try:
-            os.chmod(self.path, 0o600)
-        except OSError:  # pragma: no cover
+            path.unlink()
+        except FileNotFoundError:
             pass
+        except OSError:
+            try:
+                _scrub_legacy_file(path, raw)
+            except OSError as exc:
+                raise ConfigError(f"Cannot remove secrets from legacy configuration at {path}: {exc}") from exc
+        self._register_secrets(data)
+        return data
+
+    def load(self) -> dict[str, Any]:
+        with self._lock:
+            raw = self._read_settings()
+            if raw is None:
+                migrated = self._migrate_legacy()
+                if migrated is not None:
+                    return copy.deepcopy(migrated)
+                data = validate_config(copy.deepcopy(DEFAULTS))
+                self._write_settings(data)
+                self._register_secrets(data)
+                return copy.deepcopy(data)
+            data = migrate_config(self._merge_secrets(raw))
+            self._register_secrets(data)
+            return copy.deepcopy(data)
 
     def save(self, data: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -229,9 +322,18 @@ class ConfigStore:
                 validated = validate_config(data)
             except ValidationError as exc:
                 raise ConfigError(str(exc)) from exc
-            ensure_private_dir(self.path.parent)
-            self._write(validated)
-            self._data = validated
+            self._write_settings(validated)
+            for provider_id, env_name in PROVIDER_SECRET_ENVS.items():
+                value = validated["providers"][provider_id].get("api_key", "")
+                if value:
+                    self._write_secret(env_name, value)
+                else:
+                    self._delete_secret(env_name)
+            exa = validated.get("exa_api_key", "")
+            if exa:
+                self._write_secret(EXA_SECRET_ENV, exa)
+            else:
+                self._delete_secret(EXA_SECRET_ENV)
             self._register_secrets(validated)
             return copy.deepcopy(validated)
 
@@ -242,23 +344,62 @@ class ConfigStore:
             incoming = changes.get("providers", {})
             if not isinstance(incoming, dict):
                 raise ConfigError("providers must be an object")
+            secret_updates: dict[str, str | None] = {}
             for pid, patch in incoming.items():
                 if pid not in providers or not isinstance(patch, dict):
                     raise ConfigError(f"Unknown or invalid provider entry: {pid}")
                 for key in ("label", "base_url", "api_key", "model_id"):
                     if key in patch:
                         providers[pid][key] = patch[key]
+                if "api_key" in patch:
+                    value = patch["api_key"]
+                    if isinstance(value, str):
+                        secret_updates[PROVIDER_SECRET_ENVS[pid]] = value or None
+            exa_update: str | None | object = _UNSET
             for key, value in changes.items():
-                if key == "providers" or key == "schema_version":
+                if key in {"providers", "schema_version"}:
                     continue
                 if key in DEFAULTS:
                     data[key] = value
-            return self.save(data)
+                    if key == "exa_api_key":
+                        if isinstance(value, str):
+                            exa_update = value or None
+            try:
+                validated = validate_config(data)
+            except ValidationError as exc:
+                raise ConfigError(str(exc)) from exc
+            self._write_settings(validated)
+            for env_name, value in secret_updates.items():
+                if value is None:
+                    self._delete_secret(env_name)
+                else:
+                    self._write_secret(env_name, value)
+            if exa_update is not _UNSET:
+                if exa_update is None:
+                    self._delete_secret(EXA_SECRET_ENV)
+                else:
+                    assert isinstance(exa_update, str)
+                    self._write_secret(EXA_SECRET_ENV, exa_update)
+            self._register_secrets(validated)
+            result = copy.deepcopy(validated)
+            # Merge the just-written secret changes so callers see the new state immediately.
+            if "providers" in result and isinstance(result["providers"], dict):
+                for pid, env_name in PROVIDER_SECRET_ENVS.items():
+                    if env_name in secret_updates:
+                        result["providers"][pid]["api_key"] = secret_updates[env_name] or ""
+            if exa_update is not _UNSET and isinstance(exa_update, str):
+                result["exa_api_key"] = exa_update
+            elif exa_update is None:
+                result["exa_api_key"] = ""
+            return result
 
     def reset(self) -> dict[str, Any]:
         with self._lock:
             data = validate_config(copy.deepcopy(DEFAULTS))
-            ensure_private_dir(self.path.parent)
-            self._write(data)
-            self._data = data
+            self._write_settings(data)
+            for env_name in SECRET_ENV_NAMES:
+                self._delete_secret(env_name)
             return copy.deepcopy(data)
+
+
+_UNSET = object()

@@ -3,11 +3,20 @@ import test from 'node:test'
 
 import {
   ValidationError,
+  activityBadgeLabel,
   buildBatchEntry,
+  buildBulkDestinationPatches,
+  buildBulkOperationPatches,
+  buildEntryPatch,
+  buildOperationPatch,
   buildSettingsPayload,
+  bulkOperationOptions,
+  destinationLabel,
+  draftFromEntry,
   draftFromSettings,
   errorMessage,
   formatEntryTargets,
+  groupRunItemsByTask,
   isEligibleSourceFile,
   joinFolderPath,
   mergeLogEntries,
@@ -16,7 +25,13 @@ import {
   parseUrlList,
   parseWordTarget,
   parseYouTubeList,
-  summarizeSources
+  quickStatusLabel,
+  runProgress,
+  sourceLabel,
+  summarizeSources,
+  taskSourceDetail,
+  taskSourceTitle,
+  taskStatusFromRun
 } from '../../desktop/src/helpers.js'
 
 test('eligible source files exclude generated outputs and non-source extensions', () => {
@@ -113,7 +128,7 @@ test('batch entry validates operation-specific rules', () => {
 
   assert.throws(
     () => buildBatchEntry({ sources: [file], workdocId: 'wd_1', operation: 'translate', language: 'en' }),
-    /Paste sources only support/
+    /Working text sources only support/
   )
   assert.throws(
     () =>
@@ -313,4 +328,156 @@ test('parseApiError reads ApiError-like objects', () => {
   assert.equal(parsed.headRev, 'rv_9')
   assert.equal(parsed.code, 'busy')
   assert.equal(parsed.message, 'changed')
+})
+
+test('task status groups multi-step items and folder child counts', () => {
+  const entry = {
+    id: 'e1',
+    operation: 'summarize',
+    targets: ['5x', '10x'],
+    sources: [{ kind: 'file', path: '/tmp/a.md' }],
+    destination: '/tmp/out'
+  }
+  assert.equal(taskStatusFromRun(entry, null).status, 'not_started')
+  assert.equal(taskStatusFromRun(entry, null).label, 'Not started')
+  const running = taskStatusFromRun(entry, {
+    items: [
+      { entry_id: 'e1', status: 'ok', step: '5x', source: { kind: 'file', path: '/tmp/a.md' }, outputs: ['/tmp/out/a.5x.md'] },
+      { entry_id: 'e1', status: 'running', step: '10x', source: { kind: 'file', path: '/tmp/a.md' }, outputs: [] }
+    ]
+  })
+  assert.equal(running.status, 'running')
+  assert.equal(running.label, 'Running (step 2/2)')
+  assert.deepEqual(running.outputs, ['/tmp/out/a.5x.md'])
+  assert.equal(running.progress.done, 1)
+
+  const failed = taskStatusFromRun(entry, {
+    items: [
+      { entry_id: 'e1', status: 'ok', step: '5x', source: { kind: 'file', path: '/tmp/a.md' } },
+      { entry_id: 'e1', status: 'error', step: '10x', source: { kind: 'file', path: '/tmp/a.md' }, message: 'bad' }
+    ]
+  })
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.failedCount, 1)
+  assert.equal(failed.detail, '1 failed')
+
+  const folderEntry = {
+    id: 'e2',
+    operation: 'summarize',
+    targets: ['10x'],
+    sources: [{ kind: 'folder', path: '/tmp/docs' }]
+  }
+  const folder = taskStatusFromRun(folderEntry, {
+    items: [
+      { entry_id: 'e2', status: 'ok', source: { kind: 'file', path: '/tmp/docs/a.md' } },
+      { entry_id: 'e2', status: 'error', source: { kind: 'file', path: '/tmp/docs/b.md' }, message: 'bad' },
+      { entry_id: 'e2', status: 'running', source: { kind: 'file', path: '/tmp/docs/c.md' } }
+    ]
+  })
+  assert.equal(folder.folder.total, 3)
+  assert.equal(folder.folder.done, 1)
+  assert.equal(folder.folder.failed, 1)
+  assert.equal(folder.detail, '1 of 3 files · 1 running · 1 failed')
+  assert.equal(folder.status, 'running')
+
+  const waiting = taskStatusFromRun(entry, {
+    items: [{ entry_id: 'e1', status: 'queued', source: { kind: 'file', path: '/tmp/a.md' } }]
+  })
+  assert.equal(waiting.status, 'waiting')
+  assert.equal(waiting.label, 'Waiting')
+})
+
+test('run summaries, grouping and quick labels are plain and consistent', () => {
+  const entries = [
+    { id: 'e1', operation: 'summarize', sources: [{ kind: 'file', path: '/tmp/report.pdf' }] },
+    { id: 'e2', operation: 'translate', sources: [{ kind: 'url', url: 'https://example.com/a' }] }
+  ]
+  const run = {
+    id: 'run_1',
+    status: 'running',
+    items: [
+      { id: 'i1', entry_id: 'e1', operation: 'summarize', step: '10x', status: 'ok', source_display: 'report.pdf' },
+      { id: 'i2', entry_id: 'e2', operation: 'translate', step: 'translate', status: 'error', source_display: 'https://example.com/a' }
+    ]
+  }
+  const progress = runProgress(run)
+  assert.equal(progress.done, 1)
+  assert.equal(progress.failed, 1)
+  assert.equal(progress.percent, 100)
+  assert.equal(progress.summary, '1 of 2 done · 1 failed')
+  const groups = groupRunItemsByTask(run, entries)
+  assert.equal(groups.length, 2)
+  assert.equal(groups[0].title, 'report.pdf')
+  assert.equal(groups[1].operation, 'translate')
+  assert.equal(quickStatusLabel({ operation: 'translate', status: 'running' }), 'Translating…')
+  assert.equal(quickStatusLabel({ operation: 'proofread', status: 'completed' }), 'Proofread')
+  assert.equal(activityBadgeLabel(run, null, []), '2/2')
+  assert.equal(activityBadgeLabel(null, run, []), '1')
+})
+
+test('source summary naming and destination labels use plain language', () => {
+  assert.equal(sourceLabel({ kind: 'workdoc', title: 'Notes' }), 'Text: Notes')
+  assert.equal(sourceLabel({ kind: 'folder', path: '/tmp/docs' }), 'Folder: docs')
+  assert.equal(taskSourceTitle([{ kind: 'file', path: '/tmp/a.md' }, { kind: 'file', path: '/tmp/b.md' }]), '2 files')
+  assert.equal(taskSourceTitle([{ kind: 'url', url: 'https://example.com' }]), 'https://example.com')
+  assert.equal(taskSourceDetail([{ kind: 'file', path: '/tmp/a.md' }, { kind: 'url', url: 'https://example.com' }]), 'a.md · https://example.com')
+  assert.equal(summarizeSources([{ kind: 'workdoc', doc_id: 'wd_1' }]).text, '1 text')
+  assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }] }), 'Same folder as the source')
+  assert.equal(destinationLabel({ sources: [{ kind: 'url', url: 'https://example.com' }] }), 'Not set')
+  assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }], destination: '/tmp/out' }), '/tmp/out')
+})
+
+test('task drafts and bulk payloads validate through the shared entry builder', () => {
+  const entries = [
+    {
+      id: 'e1',
+      operation: 'summarize',
+      sources: [{ kind: 'file', path: '/tmp/a.md' }],
+      targets: ['5x', '150w'],
+      analyze: true,
+      language: 'auto',
+      instructions: '',
+      destination: null
+    },
+    {
+      id: 'e2',
+      operation: 'translate',
+      sources: [{ kind: 'file', path: '/tmp/b.md' }],
+      targets: [],
+      analyze: false,
+      language: 'de',
+      instructions: '',
+      destination: null
+    }
+  ]
+  const draft = draftFromEntry(entries[0])
+  assert.deepEqual(draft.ratios, ['5x'])
+  assert.equal(draft.wordTarget, '150')
+  assert.equal(draft.analyze, true)
+  const patch = buildEntryPatch({ ...draft, ratios: ['10x'], wordTarget: '', analyze: false })
+  assert.deepEqual(patch.targets, ['10x'])
+  assert.equal(patch.operation, 'summarize')
+
+  assert.deepEqual(bulkOperationOptions(entries), ['summarize', 'translate', 'proofread', 'analyze', 'suggest'])
+  const patches = buildBulkOperationPatches(entries, 'proofread')
+  assert.equal(patches.length, 2)
+  assert.equal(patches[0].id, 'e1')
+  assert.equal(patches[0].patch.operation, 'proofread')
+  assert.equal(patches[1].patch.operation, 'proofread')
+  assert.equal(buildOperationPatch(entries[1], 'summarize').targets[0], '10x')
+  const destPatches = buildBulkDestinationPatches(entries, '/tmp/out')
+  assert.equal(destPatches[1].patch.destination, '/tmp/out')
+  assert.throws(() => buildBulkDestinationPatches(entries, 'relative'), /absolute folder path/)
+  assert.throws(() => buildBulkDestinationPatches([], '/tmp/out'), /at least one task/)
+
+  const workdocEntry = {
+    id: 'e3',
+    operation: 'summarize',
+    sources: [{ kind: 'workdoc', doc_id: 'wd_1' }],
+    targets: ['10x'],
+    destination: ''
+  }
+  assert.throws(() => buildOperationPatch(workdocEntry, 'translate'), ValidationError)
+  // Working text summarize without a destination is not valid for bulk apply.
+  assert.deepEqual(bulkOperationOptions([workdocEntry]), ['suggest'])
 })

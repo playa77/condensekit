@@ -59,7 +59,7 @@ def main() -> int:
     label = semver(raw_version)
 
     # The committed bundle must correspond to the UI source being released.
-    run(["npm", "run", "build"])
+    run(["npm", "--prefix", "scripts", "run", "build"])
     run([sys.executable, "scripts/package-plugin.py"])
     plugin_dir = DIST / "condensekit"
     if not (plugin_dir / "desktop" / "plugin.js").is_file():

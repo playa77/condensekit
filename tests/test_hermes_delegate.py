@@ -63,9 +63,70 @@ open({str(report)!r}, "w").write("## Bottom line\\n\\nVerified finding.\\n")
     args = __import__("json").loads(args_file.read_text())
     start = args.index("chat")
     assert args[start:start + 3] == ["chat", "--query-file", "-"]
-    assert "--quiet" in args and "--oneshot" in args and "--yolo" in args
+    assert "--quiet" in args and "--oneshot" in args
+    assert "--yolo" not in args
     assert args[args.index("--max-turns") + 1] == "200"
     assert "full" not in args  # full toolsets are the CLI default, never narrowed
+
+
+def test_child_environment_scrubs_approval_bypass_vars(tmp_path, monkeypatch):
+    env_file = tmp_path / "env.json"
+    report = tmp_path / "research" / "08_report" / "report.md"
+    copy = tmp_path / "out" / "copy.md"
+    copy.parent.mkdir(exist_ok=True)
+    body = f"""
+import json, os, sys
+open({str(env_file)!r}, "w").write(json.dumps(dict(os.environ)))
+sys.stdin.read()
+os.makedirs(os.path.dirname({str(report)!r}), exist_ok=True)
+open({str(report)!r}, "w").write("## Bottom line\\n\\nDone.\\n")
+"""
+    command = stub(tmp_path, body)
+    monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    monkeypatch.setenv("HERMES_ACCEPT_HOOKS", "1")
+    monkeypatch.setenv("HERMES_IGNORE_RULES", "1")
+    result = run_hermes(
+        command=command, prompt="p", report_path=report, copy_to=copy, cancel=None, label="env",
+    )
+    assert result.success, result.error
+    child_env = __import__("json").loads(env_file.read_text())
+    assert "HERMES_YOLO_MODE" not in child_env
+    assert "HERMES_ACCEPT_HOOKS" not in child_env
+    assert "HERMES_IGNORE_RULES" not in child_env
+
+
+def test_explicit_child_environment_is_used(tmp_path):
+    env_file = tmp_path / "env.json"
+    report = tmp_path / "r.md"
+    copy = tmp_path / "copy.md"
+    copy.parent.mkdir(exist_ok=True)
+    body = f"""
+import json, os, sys
+open({str(env_file)!r}, "w").write(json.dumps(dict(os.environ)))
+sys.stdin.read()
+os.makedirs(os.path.dirname({str(report)!r}), exist_ok=True)
+open({str(report)!r}, "w").write("## Bottom line\\n\\nDone.\\n")
+"""
+    command = stub(tmp_path, body)
+    result = run_hermes(
+        command=command, prompt="p", report_path=report, copy_to=copy,
+        cancel=None, label="env-explicit", env={"PATH": os.environ.get("PATH", ""), "HERMES_HOME": "/tmp/profile"},
+    )
+    assert result.success, result.error
+    child_env = __import__("json").loads(env_file.read_text())
+    assert child_env.get("HERMES_HOME") == "/tmp/profile"
+    assert "HERMES_YOLO_MODE" not in child_env
+
+
+def test_approval_denial_error_points_to_hermes_approval_configuration(tmp_path):
+    report = tmp_path / "r.md"
+    copy = tmp_path / "copy.md"
+    copy.parent.mkdir(exist_ok=True)
+    command = stub(tmp_path, "import sys\nprint('Tool call denied: approval required by policy')\nsys.exit(3)\n")
+    result = run_hermes(command=command, prompt="p", report_path=report, copy_to=copy, cancel=None, label="denied")
+    assert not result.success
+    assert "approval" in result.error.lower()
+    assert "allowlist" in result.error.lower()
 
 
 def test_nonzero_exit_and_missing_report_are_failures_with_tail(tmp_path):

@@ -1,4 +1,4 @@
-import { KEYBINDS_AREA, PALETTE_AREA, host, useValue } from '@hermes/plugin-sdk'
+import { KEYBINDS_AREA, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, host, useValue } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -2397,11 +2397,10 @@ function WorkdocEditor({ ctx, api, workdocs, setWorkdocs, refreshWorkdocs, onQui
   )
 }
 
-function openWorkbench(ctx) {
-  return host.openWorkspace('workbench', {
-    title: 'Condense',
-    render: () => <App ctx={ctx} />
-  })
+const WORKBENCH_ROUTE = '/condensekit'
+
+function openWorkbench() {
+  host.navigate(WORKBENCH_ROUTE)
 }
 
 function App({ ctx }) {
@@ -2783,13 +2782,29 @@ export default {
   defaultEnabled: false,
   register(ctx) {
     installStyles(ctx)
+    // A route plus a sidebar/rail row is the discoverable native plugin pattern.
+    // The palette and keybind use the same route, so every entry point shows the
+    // identical workbench page instead of a separate unlinked surface.
+    ctx.register({
+      id: 'page',
+      area: ROUTES_AREA,
+      data: { path: WORKBENCH_ROUTE },
+      render: () => <App ctx={ctx} />
+    })
+    ctx.register({
+      id: 'nav',
+      area: SIDEBAR_NAV_AREA,
+      order: 45,
+      data: { path: WORKBENCH_ROUTE, label: 'Condense', codicon: 'list-filter' }
+    })
     ctx.register({
       id: 'palette',
       area: PALETTE_AREA,
       data: {
         id: 'condensekit.open',
-        label: 'Condense: open workbench',
-        run: () => openWorkbench(ctx)
+        label: 'Condense: Open workbench',
+        keywords: ['condense', 'condensekit', 'summarize', 'translate', 'documents'],
+        run: () => openWorkbench()
       }
     })
     ctx.register({
@@ -2797,10 +2812,10 @@ export default {
       area: KEYBINDS_AREA,
       data: {
         id: 'condensekit.openWorkbench',
-        label: 'Condense: open workbench',
+        label: 'Condense: Open workbench',
         category: 'Condense',
         defaults: ['mod+alt+shift+c'],
-        run: () => openWorkbench(ctx)
+        run: () => openWorkbench()
       }
     })
     if (typeof ctx.registerSettingsPage === 'function') {

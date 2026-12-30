@@ -1,7 +1,7 @@
 name: condensekit
-version: 1.0.0-rc.2
+version: 1.0.0-rc.3
 description: Document condensation, transformation, analysis and research workbench with a persistent mixed batch queue.
 author: condensekit contributors
 license: MIT
-kind: general
+kind: standalone
 requires_python: ">=3.11"

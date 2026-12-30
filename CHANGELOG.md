@@ -3,7 +3,9 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.6] — 2026-12-30
+
+Global YouTube and same-domain web retrieval pacing plus opt-in bounded parallel LLM batch processing.
 
 ### Added
 

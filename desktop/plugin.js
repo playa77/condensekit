@@ -5,6 +5,15 @@ import { KEYBINDS_AREA, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, host as hos
 import { useEffect as useEffect2, useMemo, useRef as useRef2, useState } from "react";
 
 // ../desktop/src/helpers.js
+var FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "summary",
+  '[tabindex]:not([tabindex="-1"])'
+].join(",");
 var DEFAULT_EXTENSIONS = [
   ".txt",
   ".md",
@@ -222,7 +231,7 @@ function cleanSource(source) {
     return { kind: "youtube", ref: source.ref };
   }
   if (source.kind === "workdoc") {
-    if (typeof source.doc_id !== "string" || !source.doc_id) throw new ValidationError("Working document source needs a doc_id");
+    if (typeof source.doc_id !== "string" || !source.doc_id) throw new ValidationError("Working text source needs a doc_id");
     const clean = { kind: "workdoc", doc_id: source.doc_id };
     if (typeof source.revision === "string" && source.revision) clean.revision = source.revision;
     return clean;
@@ -242,26 +251,50 @@ function cleanSources(sources) {
   }
   return result;
 }
-function sourceLabel(source) {
+function workdocTitles(workdocs) {
+  const titles = {};
+  if (!workdocs) return titles;
+  const entries = workdocs instanceof Map ? workdocs.entries() : Array.isArray(workdocs) ? workdocs.filter((doc) => doc && doc.id).map((doc) => [doc.id, doc.title]) : Object.entries(workdocs);
+  for (const [id, value] of entries) {
+    if (!id) continue;
+    titles[id] = typeof value === "string" ? value : String(value?.title || "");
+  }
+  return titles;
+}
+function workdocTitle(titles, docId, fallback = "Working text") {
+  if (!titles || !docId) return fallback;
+  if (titles instanceof Map) {
+    const value = titles.get(docId);
+    const title = typeof value === "string" ? value : value?.title;
+    return title || fallback;
+  }
+  if (typeof titles === "object") {
+    const value = titles[docId];
+    const title = typeof value === "string" ? value : value?.title;
+    return title || fallback;
+  }
+  return fallback;
+}
+function sourceLabel(source, titles) {
   if (!source) return "";
   if (source.kind === "file") return basename(source.path);
   if (source.kind === "folder") return `Folder: ${basename(source.path)}`;
   if (source.kind === "url") return source.url;
   if (source.kind === "youtube") return `YouTube: ${source.ref}`;
-  if (source.kind === "workdoc") return `Text: ${source.title || source.doc_id}`;
+  if (source.kind === "workdoc") return `Text: ${source.title || workdocTitle(titles, source.doc_id)}`;
   return String(source.kind || "source");
 }
 function basename(path) {
   const parts = String(path || "").replace(/\\/g, "/").split("/").filter(Boolean);
   return parts.length ? parts[parts.length - 1] : String(path || "");
 }
-function summarizeSources(sources) {
+function summarizeSources(sources, titles) {
   const counts = { file: 0, folder: 0, url: 0, youtube: 0, workdoc: 0 };
   const labels = [];
   const sourceList = Array.isArray(sources) ? sources : [];
   for (const source of sourceList) {
     if (source && source.kind in counts) counts[source.kind] += 1;
-    const label = sourceLabel(source);
+    const label = sourceLabel(source, titles);
     if (label) labels.push(label);
   }
   const parts = [];
@@ -272,9 +305,9 @@ function summarizeSources(sources) {
   if (counts.workdoc) parts.push(`${counts.workdoc} text${counts.workdoc === 1 ? "" : "s"}`);
   return { counts, labels, text: parts.join(" · ") || "No sources" };
 }
-function taskSourceTitle(sources) {
+function taskSourceTitle(sources, titles) {
   const list = Array.isArray(sources) ? sources : [];
-  const summary = summarizeSources(list);
+  const summary = summarizeSources(list, titles);
   const { counts } = summary;
   if (list.length === 1) return summary.labels[0] || "Source";
   if (counts.file > 1 && counts.file === list.length) return `${counts.file} files`;
@@ -282,8 +315,8 @@ function taskSourceTitle(sources) {
   if (counts.folder === 1 && counts.folder === list.length) return summary.labels[0];
   return summary.text;
 }
-function taskSourceDetail(sources) {
-  const summary = summarizeSources(sources);
+function taskSourceDetail(sources, titles) {
+  const summary = summarizeSources(sources, titles);
   return summary.labels.join(" · ");
 }
 function destinationLabel(entry) {
@@ -294,6 +327,47 @@ function destinationLabel(entry) {
     return "Same folder as the source";
   }
   return "Not set";
+}
+function dirname(path) {
+  const text = String(path || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const index = text.lastIndexOf("/");
+  if (index < 0) return "";
+  if (index === 0) return "/";
+  return text.slice(0, index);
+}
+function cleanFolderPath(path) {
+  const text = String(path || "").trim().replace(/\\/g, "/");
+  if (!text) return "";
+  return text === "/" ? "/" : text.replace(/\/+$/, "");
+}
+function resolvedDestinationLabel(entry) {
+  if (!entry) return "";
+  if (typeof entry.destination === "string" && entry.destination.trim()) return entry.destination.trim();
+  const sources = Array.isArray(entry.sources) ? entry.sources : [];
+  if (!sources.length || !sources.every((source) => source.kind === "file" || source.kind === "folder")) {
+    return "";
+  }
+  const folders = [];
+  for (const source of sources) {
+    const folder = source.kind === "folder" ? cleanFolderPath(source.path) : dirname(source.path);
+    if (folder && !folders.includes(folder)) folders.push(folder);
+  }
+  return folders.join(" · ");
+}
+function nextTabId(currentId, ids, key) {
+  const list = Array.isArray(ids) ? ids : [];
+  if (!list.length) return currentId;
+  const index = Math.max(0, list.indexOf(currentId));
+  if (key === "ArrowRight") return list[(index + 1) % list.length];
+  if (key === "ArrowLeft") return list[(index - 1 + list.length) % list.length];
+  if (key === "Home") return list[0];
+  if (key === "End") return list[list.length - 1];
+  return currentId;
+}
+function tabTrapTarget(index, count, shiftKey) {
+  if (!count) return -1;
+  if (shiftKey) return index <= 0 ? count - 1 : -1;
+  return index < 0 || index >= count - 1 ? 0 : -1;
 }
 function allowedOperationsFor(hasWorkdoc) {
   return hasWorkdoc ? [...PASTE_OPERATIONS] : OPERATIONS.map((op) => op.id);
@@ -362,7 +436,7 @@ function buildBatchEntry(input) {
     }
   } else if (operation === "analyze") {
     if ((hasWorkdoc || hasWeb) && !destination) {
-      throw new ValidationError("Web, YouTube, and paste analysis jobs need a destination folder");
+      throw new ValidationError("Web, YouTube, and working text analysis jobs need a destination folder");
     }
   } else if (operation === "research") {
     instructions = String(value.instructions || "").trim();
@@ -746,7 +820,7 @@ function runProgress(run) {
     summary: `${done} of ${total} done${failed ? ` · ${failed} failed` : ""}`
   };
 }
-function groupRunItemsByTask(run, entries = []) {
+function groupRunItemsByTask(run, entries = [], titles) {
   const byId = new Map((entries || []).map((entry) => [entry.id, entry]));
   const groups = [];
   const seen = /* @__PURE__ */ new Map();
@@ -754,7 +828,7 @@ function groupRunItemsByTask(run, entries = []) {
     const key = item.entry_id || item.id;
     if (!seen.has(key)) {
       const entry = byId.get(item.entry_id) || null;
-      const group = { entryId: item.entry_id || "", entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources) : item.source_display || "Source", items: [] };
+      const group = { entryId: item.entry_id || "", entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources, titles) : item.source_display || "Source", items: [] };
       seen.set(key, group);
       groups.push(group);
     }
@@ -785,10 +859,7 @@ function activityBadgeLabel(activeRun, lastRun, quickJobs = []) {
 }
 function outputLabel(output) {
   const text = String(output || "");
-  if (text.startsWith("workdoc:")) {
-    const [, docId = "", rev = ""] = text.split(":");
-    return `Working document ${docId}${rev ? ` @ ${rev}` : ""}`;
-  }
+  if (text.startsWith("workdoc:")) return "Working text revision";
   return text;
 }
 function isRevealablePath(value) {
@@ -842,14 +913,6 @@ function createApi(ctx) {
 
 // ../desktop/src/focus.js
 import { useEffect, useRef } from "react";
-var FOCUSABLE = [
-  "button:not([disabled])",
-  "[href]",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])'
-].join(",");
 function useFocusTrap(open, onClose) {
   const ref = useRef(null);
   const closeRef = useRef(onClose);
@@ -858,7 +921,7 @@ function useFocusTrap(open, onClose) {
     if (!open) return void 0;
     const node = ref.current;
     const previous = document.activeElement;
-    const focusables = () => node ? Array.from(node.querySelectorAll(FOCUSABLE)).filter((el) => el.getClientRects().length > 0) : [];
+    const focusables = () => node ? Array.from(node.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => el.getClientRects().length > 0) : [];
     const first = focusables()[0];
     if (first) first.focus();
     else if (node && typeof node.focus === "function") node.focus();
@@ -871,14 +934,11 @@ function useFocusTrap(open, onClose) {
       if (event.key !== "Tab") return;
       const list = focusables();
       if (!list.length) return;
-      const firstEl = list[0];
-      const lastEl = list[list.length - 1];
-      if (event.shiftKey && document.activeElement === firstEl) {
+      const index = list.indexOf(document.activeElement);
+      const target = tabTrapTarget(index, list.length, event.shiftKey);
+      if (target >= 0) {
         event.preventDefault();
-        lastEl.focus();
-      } else if (!event.shiftKey && document.activeElement === lastEl) {
-        event.preventDefault();
-        firstEl.focus();
+        list[target].focus();
       }
     };
     document.addEventListener("keydown", handleKey);
@@ -1249,11 +1309,12 @@ import { useCallback as useCallback2, useEffect as useEffect7, useMemo as useMem
 // ../desktop/src/components/ActivityDrawer.jsx
 import { useEffect as useEffect3, useState as useState2 } from "react";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
-function RunItem({ item, onRevealPath }) {
+var ACTIVITY_TABS = ["current", "history", "log"];
+function RunItem({ item, titles, onRevealPath }) {
   return /* @__PURE__ */ jsxs2("article", { className: "ck-run-item", children: [
     /* @__PURE__ */ jsxs2("div", { className: "ck-run-item-head", children: [
       /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
-        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || item.source?.doc_id || "Source" }),
+        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || (item.source?.doc_id ? workdocTitle(titles, item.source.doc_id) : "Source") }),
         /* @__PURE__ */ jsxs2("div", { className: "ck-run-meta", children: [
           /* @__PURE__ */ jsx2("span", { children: operationLabel(item.operation) }),
           /* @__PURE__ */ jsxs2("span", { children: [
@@ -1326,8 +1387,8 @@ function RunItem({ item, onRevealPath }) {
     ] }) : null
   ] });
 }
-function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
-  const groups = groupRunItemsByTask(run, entries);
+function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) {
+  const groups = groupRunItemsByTask(run, entries, titles);
   if (!run?.items?.length) {
     return /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "This run has no expanded items yet." });
   }
@@ -1346,7 +1407,7 @@ function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, onRevealPath }, item.id)) })
+      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, titles, onRevealPath }, item.id)) })
     ] }, group.entryId || group.title);
   }) });
 }
@@ -1358,6 +1419,7 @@ function ActivityDrawer({
   lastRun,
   recentRuns,
   entries,
+  titles,
   quickJobs,
   logs,
   onClearLogs,
@@ -1382,6 +1444,16 @@ function ActivityDrawer({
   const runRunning = Boolean(activeRun && activeRun.status === "running");
   const canRetry = Boolean(currentRun && currentProgress.failed > 0 && !runRunning);
   const quickActive = (quickJobs || []).filter((job) => ["queued", "running"].includes(job.status));
+  function handleTabKey(event, current2) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = nextTabId(current2, ACTIVITY_TABS, event.key);
+    setTab(next);
+    const el = document.getElementById(`ck-activity-tab-${next}`);
+    if (el) el.focus();
+  }
+  const current = currentProgress.current;
+  const currentStep = current && current.step ? ` · @${stepLabel(current.step)}` : "";
   async function openHistoryRun(runId) {
     setHistoryId(runId);
     setHistoryLoading(true);
@@ -1425,183 +1497,218 @@ function ActivityDrawer({
             ].map(([id, label]) => /* @__PURE__ */ jsx2(
               "button",
               {
+                id: `ck-activity-tab-${id}`,
                 type: "button",
                 role: "tab",
                 "aria-selected": tab === id ? "true" : "false",
+                "aria-controls": `ck-activity-panel-${id}`,
+                tabIndex: tab === id ? 0 : -1,
                 className: "ck-tab",
                 "data-active": tab === id ? "true" : "false",
                 onClick: () => setTab(id),
+                onKeyDown: (event) => handleTabKey(event, id),
                 children: label
               },
               id
             )) }),
-            tab === "current" ? /* @__PURE__ */ jsxs2("div", { className: "ck-drawer-body", role: "tabpanel", "aria-label": "Current run", children: [
-              quickActive.length ? /* @__PURE__ */ jsxs2("div", { className: "ck-subcard", children: [
-                /* @__PURE__ */ jsx2("span", { className: "ck-subhead", children: "Quick editor work" }),
-                quickActive.map((job) => /* @__PURE__ */ jsxs2("div", { className: "ck-status-line", role: "status", "aria-live": "polite", children: [
-                  quickStatusLabel(job),
-                  " · ",
-                  operationLabel(job.operation),
-                  " · ",
-                  job.doc_id
-                ] }, job.id))
-              ] }) : null,
-              !currentRun ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run yet. Create tasks and press Run tasks." }) : /* @__PURE__ */ jsxs2(Fragment2, { children: [
-                /* @__PURE__ */ jsxs2("div", { className: "ck-run-header", children: [
-                  /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
-                    /* @__PURE__ */ jsxs2("strong", { children: [
-                      runRunning ? "Current run" : "Latest run",
+            /* @__PURE__ */ jsxs2(
+              "div",
+              {
+                id: "ck-activity-panel-current",
+                className: `ck-drawer-body${tab === "current" ? "" : " ck-hidden"}`,
+                role: "tabpanel",
+                "aria-labelledby": "ck-activity-tab-current",
+                hidden: tab !== "current",
+                children: [
+                  quickActive.length ? /* @__PURE__ */ jsxs2("div", { className: "ck-subcard", children: [
+                    /* @__PURE__ */ jsx2("span", { className: "ck-subhead", children: "Quick editor work" }),
+                    quickActive.map((job) => /* @__PURE__ */ jsxs2("div", { className: "ck-status-line", role: "status", "aria-live": "polite", children: [
+                      quickStatusLabel(job),
                       " · ",
-                      statusLabel(currentRun.status)
-                    ] }),
-                    /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-wrap", children: [
-                      runRunning ? /* @__PURE__ */ jsx2(
-                        "button",
+                      operationLabel(job.operation),
+                      " · ",
+                      job.title || workdocTitle(titles, job.doc_id)
+                    ] }, job.id))
+                  ] }) : null,
+                  !currentRun ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run yet. Create tasks and press Run tasks." }) : /* @__PURE__ */ jsxs2(Fragment2, { children: [
+                    /* @__PURE__ */ jsxs2("div", { className: "ck-run-header", children: [
+                      /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
+                        /* @__PURE__ */ jsxs2("strong", { children: [
+                          runRunning ? "Current run" : "Latest run",
+                          " · ",
+                          statusLabel(currentRun.status)
+                        ] }),
+                        /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-wrap", children: [
+                          runRunning ? /* @__PURE__ */ jsx2(
+                            "button",
+                            {
+                              type: "button",
+                              className: "ck-btn",
+                              "data-size": "small",
+                              "data-variant": "danger",
+                              onClick: () => onCancelRun(currentRun.id),
+                              disabled: runBusy,
+                              children: "Cancel"
+                            }
+                          ) : null,
+                          canRetry ? /* @__PURE__ */ jsxs2(
+                            "button",
+                            {
+                              type: "button",
+                              className: "ck-btn",
+                              "data-size": "small",
+                              onClick: () => onRetryFailed(currentRun.id),
+                              disabled: runBusy,
+                              children: [
+                                "Retry failed (",
+                                currentProgress.failed,
+                                ")"
+                              ]
+                            }
+                          ) : null
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxs2("div", { className: "ck-status-line", "aria-live": "polite", children: [
+                        currentProgress.summary,
+                        current ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ""}` : ""
+                      ] }),
+                      /* @__PURE__ */ jsx2(
+                        "progress",
                         {
-                          type: "button",
-                          className: "ck-btn",
-                          "data-size": "small",
-                          "data-variant": "danger",
-                          onClick: () => onCancelRun(currentRun.id),
-                          disabled: runBusy,
-                          children: "Cancel"
+                          className: "ck-progress",
+                          max: Math.max(1, currentProgress.total),
+                          value: currentProgress.processed,
+                          "aria-label": `Run progress ${currentProgress.processed} of ${currentProgress.total}`
                         }
-                      ) : null,
-                      canRetry ? /* @__PURE__ */ jsxs2(
+                      ),
+                      /* @__PURE__ */ jsxs2("div", { className: "ck-kv", children: [
+                        /* @__PURE__ */ jsxs2("span", { className: "ck-mono", children: [
+                          "Run ",
+                          currentRun.id
+                        ] }),
+                        currentRun.started_at ? /* @__PURE__ */ jsxs2("span", { children: [
+                          "Started: ",
+                          currentRun.started_at
+                        ] }) : null,
+                        currentRun.finished_at ? /* @__PURE__ */ jsxs2("span", { children: [
+                          "Finished: ",
+                          currentRun.finished_at
+                        ] }) : null,
+                        /* @__PURE__ */ jsxs2("span", { children: [
+                          "Failed: ",
+                          currentProgress.failed
+                        ] }),
+                        /* @__PURE__ */ jsxs2("span", { children: [
+                          "Cancelled: ",
+                          currentProgress.cancelled
+                        ] })
+                      ] }),
+                      currentRun.fatal ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: currentRun.fatal }) : null
+                    ] }),
+                    /* @__PURE__ */ jsx2(
+                      RunDetails,
+                      {
+                        run: currentRun,
+                        entries,
+                        titles,
+                        onRevealPath,
+                        defaultOpen: true
+                      }
+                    )
+                  ] })
+                ]
+              }
+            ),
+            /* @__PURE__ */ jsxs2(
+              "div",
+              {
+                id: "ck-activity-panel-history",
+                className: `ck-drawer-body${tab === "history" ? "" : " ck-hidden"}`,
+                role: "tabpanel",
+                "aria-labelledby": "ck-activity-tab-history",
+                hidden: tab !== "history",
+                children: [
+                  !recentRuns?.length ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run history yet." }) : /* @__PURE__ */ jsx2("div", { className: "ck-run-history", children: recentRuns.map((item) => /* @__PURE__ */ jsxs2("div", { className: "ck-history-row", "data-active": item.id === historyId ? "true" : "false", children: [
+                    /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
+                      /* @__PURE__ */ jsx2("strong", { children: statusLabel(item.status) }),
+                      /* @__PURE__ */ jsxs2("span", { className: "ck-muted", children: [
+                        item.started_at || "—",
+                        item.finished_at ? ` → ${item.finished_at}` : ""
+                      ] }),
+                      /* @__PURE__ */ jsxs2("span", { className: "ck-kv", children: [
+                        "Total ",
+                        item.counts?.total ?? 0,
+                        " · Done ",
+                        (item.counts?.ok ?? 0) + (item.counts?.skipped ?? 0),
+                        " · Failed ",
+                        item.counts?.failed ?? 0
+                      ] })
+                    ] }),
+                    /* @__PURE__ */ jsx2(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ck-btn",
+                        "data-size": "small",
+                        onClick: () => void openHistoryRun(item.id),
+                        children: "Open details"
+                      }
+                    )
+                  ] }, item.id)) }),
+                  historyLoading ? /* @__PURE__ */ jsx2("p", { className: "ck-muted", children: "Loading run…" }) : null,
+                  historyError ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: historyError }) : null,
+                  historyRun ? /* @__PURE__ */ jsxs2("div", { className: "ck-subcard", children: [
+                    /* @__PURE__ */ jsxs2("div", { className: "ck-section-head", children: [
+                      /* @__PURE__ */ jsxs2("span", { className: "ck-subhead", children: [
+                        "Run ",
+                        historyRun.id
+                      ] }),
+                      /* @__PURE__ */ jsxs2(
                         "button",
                         {
                           type: "button",
                           className: "ck-btn",
                           "data-size": "small",
-                          onClick: () => onRetryFailed(currentRun.id),
-                          disabled: runBusy,
+                          onClick: () => onRetryFailed(historyRun.id),
+                          disabled: runBusy || runRunning || !(historyRun.counts?.failed > 0),
                           children: [
                             "Retry failed (",
-                            currentProgress.failed,
+                            historyRun.counts?.failed ?? 0,
                             ")"
                           ]
                         }
-                      ) : null
-                    ] })
-                  ] }),
-                  /* @__PURE__ */ jsxs2("div", { className: "ck-status-line", "aria-live": "polite", children: [
-                    currentProgress.summary,
-                    currentProgress.current ? ` · Running ${operationLabel(currentProgress.current.operation)} ${currentProgress.current.source_display || ""}` : ""
-                  ] }),
-                  /* @__PURE__ */ jsx2(
-                    "progress",
-                    {
-                      className: "ck-progress",
-                      max: Math.max(1, currentProgress.total),
-                      value: currentProgress.processed,
-                      "aria-label": `Run progress ${currentProgress.processed} of ${currentProgress.total}`
-                    }
-                  ),
-                  /* @__PURE__ */ jsxs2("div", { className: "ck-kv", children: [
-                    /* @__PURE__ */ jsxs2("span", { className: "ck-mono", children: [
-                      "Run ",
-                      currentRun.id
+                      )
                     ] }),
-                    currentRun.started_at ? /* @__PURE__ */ jsxs2("span", { children: [
-                      "Started: ",
-                      currentRun.started_at
-                    ] }) : null,
-                    currentRun.finished_at ? /* @__PURE__ */ jsxs2("span", { children: [
-                      "Finished: ",
-                      currentRun.finished_at
-                    ] }) : null,
-                    /* @__PURE__ */ jsxs2("span", { children: [
-                      "Failed: ",
-                      currentProgress.failed
+                    historyRun.fatal ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: historyRun.fatal }) : null,
+                    /* @__PURE__ */ jsx2(RunDetails, { run: historyRun, entries, titles, onRevealPath })
+                  ] }) : null
+                ]
+              }
+            ),
+            /* @__PURE__ */ jsxs2(
+              "div",
+              {
+                id: "ck-activity-panel-log",
+                className: `ck-drawer-body${tab === "log" ? "" : " ck-hidden"}`,
+                role: "tabpanel",
+                "aria-labelledby": "ck-activity-tab-log",
+                hidden: tab !== "log",
+                children: [
+                  /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
+                    /* @__PURE__ */ jsxs2("span", { className: "ck-chip", children: [
+                      logs.length,
+                      " / 500 lines"
                     ] }),
-                    /* @__PURE__ */ jsxs2("span", { children: [
-                      "Cancelled: ",
-                      currentProgress.cancelled
-                    ] })
+                    /* @__PURE__ */ jsx2("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: onClearLogs, disabled: !logs.length, children: "Clear local" })
                   ] }),
-                  currentRun.fatal ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: currentRun.fatal }) : null
-                ] }),
-                /* @__PURE__ */ jsx2(
-                  RunDetails,
-                  {
-                    run: currentRun,
-                    entries,
-                    onRevealPath,
-                    defaultOpen: true
-                  }
-                )
-              ] })
-            ] }) : null,
-            tab === "history" ? /* @__PURE__ */ jsxs2("div", { className: "ck-drawer-body", role: "tabpanel", "aria-label": "Run history", children: [
-              !recentRuns?.length ? /* @__PURE__ */ jsx2("div", { className: "ck-empty", children: "No run history yet." }) : /* @__PURE__ */ jsx2("div", { className: "ck-run-history", children: recentRuns.map((item) => /* @__PURE__ */ jsxs2("div", { className: "ck-history-row", "data-active": item.id === historyId ? "true" : "false", children: [
-                /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
-                  /* @__PURE__ */ jsx2("strong", { children: statusLabel(item.status) }),
-                  /* @__PURE__ */ jsxs2("span", { className: "ck-muted", children: [
-                    item.started_at || "—",
-                    item.finished_at ? ` → ${item.finished_at}` : ""
-                  ] }),
-                  /* @__PURE__ */ jsxs2("span", { className: "ck-kv", children: [
-                    "Total ",
-                    item.counts?.total ?? 0,
-                    " · Done ",
-                    (item.counts?.ok ?? 0) + (item.counts?.skipped ?? 0),
-                    " · Failed ",
-                    item.counts?.failed ?? 0
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsx2(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ck-btn",
-                    "data-size": "small",
-                    onClick: () => void openHistoryRun(item.id),
-                    children: "Open details"
-                  }
-                )
-              ] }, item.id)) }),
-              historyLoading ? /* @__PURE__ */ jsx2("p", { className: "ck-muted", children: "Loading run…" }) : null,
-              historyError ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: historyError }) : null,
-              historyRun ? /* @__PURE__ */ jsxs2("div", { className: "ck-subcard", children: [
-                /* @__PURE__ */ jsxs2("div", { className: "ck-section-head", children: [
-                  /* @__PURE__ */ jsxs2("span", { className: "ck-subhead", children: [
-                    "Run ",
-                    historyRun.id
-                  ] }),
-                  /* @__PURE__ */ jsxs2(
-                    "button",
-                    {
-                      type: "button",
-                      className: "ck-btn",
-                      "data-size": "small",
-                      onClick: () => onRetryFailed(historyRun.id),
-                      disabled: runBusy || runRunning || !(historyRun.counts?.failed > 0),
-                      children: [
-                        "Retry failed (",
-                        historyRun.counts?.failed ?? 0,
-                        ")"
-                      ]
-                    }
-                  )
-                ] }),
-                historyRun.fatal ? /* @__PURE__ */ jsx2("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: historyRun.fatal }) : null,
-                /* @__PURE__ */ jsx2(RunDetails, { run: historyRun, entries, onRevealPath })
-              ] }) : null
-            ] }) : null,
-            tab === "log" ? /* @__PURE__ */ jsxs2("div", { className: "ck-drawer-body", role: "tabpanel", "aria-label": "Activity log", children: [
-              /* @__PURE__ */ jsxs2("div", { className: "ck-row ck-row-between ck-row-wrap", children: [
-                /* @__PURE__ */ jsxs2("span", { className: "ck-chip", children: [
-                  logs.length,
-                  " / 500 lines"
-                ] }),
-                /* @__PURE__ */ jsx2("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: onClearLogs, disabled: !logs.length, children: "Clear local" })
-              ] }),
-              /* @__PURE__ */ jsx2("div", { className: "ck-log", role: "log", "aria-label": "Activity log", children: logs.length === 0 ? /* @__PURE__ */ jsx2("div", { className: "ck-muted", children: "No log lines yet." }) : logs.map((line) => /* @__PURE__ */ jsxs2("div", { className: "ck-log-line", "data-status": line.status || "", children: [
-                /* @__PURE__ */ jsx2("span", { className: "ck-log-time", children: line.time || "" }),
-                /* @__PURE__ */ jsx2("span", { className: "ck-log-status", children: line.status || line.level || "INFO" }),
-                /* @__PURE__ */ jsx2("span", { className: "ck-log-text", children: line.text || "" })
-              ] }, line.seq)) })
-            ] }) : null
+                  /* @__PURE__ */ jsx2("div", { className: "ck-log", role: "log", "aria-label": "Activity log", children: logs.length === 0 ? /* @__PURE__ */ jsx2("div", { className: "ck-muted", children: "No log lines yet." }) : logs.map((line) => /* @__PURE__ */ jsxs2("div", { className: "ck-log-line", "data-status": line.status || "", children: [
+                    /* @__PURE__ */ jsx2("span", { className: "ck-log-time", children: line.time || "" }),
+                    /* @__PURE__ */ jsx2("span", { className: "ck-log-status", children: line.status || line.level || "INFO" }),
+                    /* @__PURE__ */ jsx2("span", { className: "ck-log-text", children: line.text || "" })
+                  ] }, line.seq)) })
+                ]
+              }
+            )
           ]
         }
       )
@@ -1701,7 +1808,8 @@ function EditorView({
   onTaskAdded,
   onPickFolder,
   lastFolder,
-  openNewSignal
+  openNewSignal,
+  onNewTextConsumed
 }) {
   const [selectedDocId, setSelectedDocId] = useState3("");
   const [doc, setDoc] = useState3(null);
@@ -1718,6 +1826,7 @@ function EditorView({
   const [historyDoc, setHistoryDoc] = useState3(null);
   const [historyRevId, setHistoryRevId] = useState3("");
   const [showNewText, setShowNewText] = useState3(false);
+  const [autoFocusNewText, setAutoFocusNewText] = useState3(false);
   const [applying, setApplying] = useState3(false);
   const [restoring, setRestoring] = useState3(false);
   const [copying, setCopying] = useState3(false);
@@ -1727,6 +1836,7 @@ function EditorView({
   const quickPollBusy = useRef3(false);
   const savingRef = useRef3(false);
   const selectedDocIdRef = useRef3("");
+  const seenNewSignalRef = useRef3(openNewSignal);
   useEffect4(() => {
     selectedDocIdRef.current = selectedDocId;
   }, [selectedDocId]);
@@ -1734,11 +1844,18 @@ function EditorView({
     if (!destination && lastFolder) setDestination(lastFolder);
   }, [lastFolder, destination]);
   useEffect4(() => {
-    if (openNewSignal > 0) {
-      setShowNewText(true);
-      setEditorError("");
+    if (openNewSignal <= 0) {
+      seenNewSignalRef.current = openNewSignal;
+      return;
     }
-  }, [openNewSignal]);
+    if (openNewSignal > seenNewSignalRef.current) {
+      seenNewSignalRef.current = openNewSignal;
+      setShowNewText(true);
+      setAutoFocusNewText(true);
+      setEditorError("");
+      if (onNewTextConsumed) onNewTextConsumed();
+    }
+  }, [openNewSignal, onNewTextConsumed]);
   const dirty = Boolean(doc) && editorText !== savedText;
   const quickBusy = Boolean(quickJob && (quickJob.status === "queued" || quickJob.status === "running"));
   useEffect4(() => {
@@ -1804,6 +1921,7 @@ function EditorView({
     setEditorError("");
     setEditorStatus(`Created text "${created.title}".`);
     setShowNewText(false);
+    setAutoFocusNewText(false);
     void refreshWorkdocs();
   }
   function discardEdits() {
@@ -2110,8 +2228,13 @@ function EditorView({
   }
   async function chooseDestination() {
     setEditorError("");
-    const folder = await onPickFolder();
-    if (folder) setDestination(folder.path);
+    try {
+      const folder = await onPickFolder();
+      if (!folder) return;
+      setDestination(folder.path);
+    } catch (err) {
+      setEditorError(errorMessage(err) || "Could not choose folder.");
+    }
   }
   async function addToTasks() {
     if (addingTask) return;
@@ -2173,7 +2296,10 @@ function EditorView({
             type: "button",
             className: "ck-btn",
             "data-size": "small",
-            onClick: () => setShowNewText((prev) => !prev),
+            onClick: () => {
+              setAutoFocusNewText(false);
+              setShowNewText((prev) => !prev);
+            },
             disabled: quickBusy,
             children: showNewText ? "Close new text" : "New text"
           }
@@ -2191,8 +2317,11 @@ function EditorView({
         api,
         idPrefix: "ck-editor-newtext",
         onCreated: handleTextCreated,
-        onCancel: () => setShowNewText(false),
-        autoFocus: openNewSignal > 0
+        onCancel: () => {
+          setShowNewText(false);
+          setAutoFocusNewText(false);
+        },
+        autoFocus: autoFocusNewText
       }
     ) : null,
     /* @__PURE__ */ jsxs3("div", { className: "ck-editor-layout ck-editor-columns", children: [
@@ -2762,7 +2891,7 @@ function SourcePickerDialog({
           tabIndex: -1,
           children: [
             /* @__PURE__ */ jsxs5("div", { className: "ck-modal-head", children: [
-              /* @__PURE__ */ jsx5("h2", { id: "ck-source-dialog-title", children: mode === "folder" ? "Add folder" : "Add files" }),
+              /* @__PURE__ */ jsx5("h2", { id: "ck-source-dialog-title", children: "Add from folder" }),
               /* @__PURE__ */ jsx5("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: onClose, children: "Close" })
             ] }),
             error ? /* @__PURE__ */ jsx5("div", { className: "ck-alert", role: "alert", "data-kind": "error", children: error }) : null,
@@ -2946,10 +3075,13 @@ function WebSourceDialog({
   }
   async function chooseDestination() {
     setError("");
-    const folder = await onPickFolder();
-    if (folder) {
+    try {
+      const folder = await onPickFolder();
+      if (!folder) return;
       setDestination(folder.path);
       if (onPersistSetting) onPersistSetting({ last_folder: folder.path });
+    } catch (err) {
+      setError(errorMessage(err) || "Could not choose folder.");
     }
   }
   async function add() {
@@ -3062,6 +3194,7 @@ import { jsx as jsx6, jsxs as jsxs6 } from "react/jsx-runtime";
 function TaskInspector({
   selectedEntries,
   entry,
+  titles,
   onApply,
   onRemove,
   onRemoveSelected,
@@ -3102,7 +3235,7 @@ function TaskInspector({
   if (selectionCount === 0) {
     return /* @__PURE__ */ jsxs6("aside", { className: "ck-section ck-inspector", "aria-labelledby": "ck-inspector-title", children: [
       /* @__PURE__ */ jsx6("h2", { id: "ck-inspector-title", className: "ck-section-title", children: "Task settings" }),
-      /* @__PURE__ */ jsx6("div", { className: "ck-empty", children: "Select a task to edit its settings, or choose Add to create one." })
+      /* @__PURE__ */ jsx6("div", { className: "ck-empty", children: "Select a task to edit its settings, or use an Add button to create one." })
     ] });
   }
   if (selectionCount > 1) {
@@ -3204,6 +3337,9 @@ function TaskInspector({
   const hasWorkdoc = draft.sources.some((source) => source.kind === "workdoc");
   const allowedOps = allowedOperationsFor(hasWorkdoc);
   const localOnly = draft.sources.length > 0 && draft.sources.every((source) => source.kind === "file" || source.kind === "folder");
+  const destinationEntry = { ...entry, ...draft };
+  const destinationText = destinationLabel(destinationEntry);
+  const resolvedDestination = resolvedDestinationLabel(destinationEntry);
   function update(patch) {
     setDraft((prev) => ({ ...prev, ...patch }));
   }
@@ -3218,8 +3354,13 @@ function TaskInspector({
   }
   async function chooseDestination() {
     setError("");
-    const folder = await onPickFolder();
-    if (folder) update({ destination: folder.path });
+    try {
+      const folder = await onPickFolder();
+      if (!folder) return;
+      update({ destination: folder.path });
+    } catch (err) {
+      setError(errorMessage(err) || "Could not choose folder.");
+    }
   }
   async function apply() {
     if (saving) return;
@@ -3258,13 +3399,13 @@ function TaskInspector({
         ")"
       ] }),
       /* @__PURE__ */ jsx6("div", { className: "ck-source-list", children: draft.sources.map((source) => /* @__PURE__ */ jsxs6("div", { className: "ck-source-row", children: [
-        /* @__PURE__ */ jsx6("span", { className: "ck-source-text", title: source.path || source.url || source.ref || source.doc_id, children: sourceLabel(source) }),
+        /* @__PURE__ */ jsx6("span", { className: "ck-source-text", title: source.path || source.url || source.ref || sourceLabel(source, titles), children: sourceLabel(source, titles) }),
         /* @__PURE__ */ jsx6(
           "button",
           {
             type: "button",
             className: "ck-x",
-            "aria-label": `Remove source ${sourceLabel(source)}`,
+            "aria-label": `Remove source ${sourceLabel(source, titles)}`,
             disabled: draft.sources.length <= 1,
             onClick: () => update({ sources: draft.sources.filter((item) => sourceKey(item) !== sourceKey(source)) }),
             children: "×"
@@ -3293,7 +3434,8 @@ function TaskInspector({
         /* @__PURE__ */ jsx6("button", { type: "button", className: "ck-btn", onClick: () => void chooseDestination(), children: draft.destination ? "Change folder…" : "Choose folder…" }),
         draft.destination && localOnly ? /* @__PURE__ */ jsx6("button", { type: "button", className: "ck-btn", "data-size": "small", onClick: () => update({ destination: "" }), children: "Use source folder" }) : null
       ] }),
-      /* @__PURE__ */ jsx6("span", { className: "ck-mono ck-muted", "aria-live": "polite", children: destinationLabel({ ...entry, ...draft }) }),
+      /* @__PURE__ */ jsx6("span", { className: "ck-mono ck-muted", "aria-live": "polite", children: destinationText }),
+      resolvedDestination && resolvedDestination !== destinationText ? /* @__PURE__ */ jsx6("span", { className: "ck-mono ck-muted", children: resolvedDestination }) : null,
       /* @__PURE__ */ jsx6("span", { className: "ck-field-hint", children: "Required for web/YouTube captures, research, and working text files. Local files without a folder write beside the source." })
     ] }),
     validationError ? /* @__PURE__ */ jsx6("div", { className: "ck-field-hint", "data-tone": "error", role: "status", children: validationError }) : null,
@@ -3333,6 +3475,7 @@ function TaskRow({
   entry,
   index,
   total,
+  titles,
   selected,
   status,
   runRunning,
@@ -3348,10 +3491,12 @@ function TaskRow({
   onRetryFailed,
   onRevealPath
 }) {
-  const title = taskSourceTitle(entry.sources);
-  const detail = taskSourceDetail(entry.sources);
+  const title = taskSourceTitle(entry.sources, titles);
+  const detail = taskSourceDetail(entry.sources, titles);
   const targetText = formatEntryTargets(entry);
   const destination = destinationLabel(entry);
+  const resolvedDestination = resolvedDestinationLabel(entry);
+  const destinationTitle = resolvedDestination || destination;
   const firstOutput = (status.outputs || []).find((output) => isRevealablePath(output));
   const canRetry = status.failedCount > 0 && runId && !runRunning;
   return /* @__PURE__ */ jsxs7(
@@ -3397,7 +3542,7 @@ function TaskRow({
                   " · ",
                   targetText
                 ] }),
-                /* @__PURE__ */ jsx7("span", { className: "ck-mono", title: destination, children: destination })
+                /* @__PURE__ */ jsx7("span", { className: "ck-mono", title: destinationTitle, children: destination })
               ] }),
               detail && detail !== title ? /* @__PURE__ */ jsx7("span", { className: "ck-task-detail", children: detail }) : null
             ]
@@ -3481,6 +3626,7 @@ import { jsx as jsx8, jsxs as jsxs8 } from "react/jsx-runtime";
 function TaskList({
   entries,
   selectedIds,
+  titles,
   activeRun,
   lastRun,
   runRunning,
@@ -3614,6 +3760,7 @@ function TaskList({
         entry,
         index,
         total: entries.length,
+        titles,
         selected: selectedIds.has(entry.id),
         status: statusInfo.get(entry.id) || taskStatusFromRun(entry, null),
         runRunning,
@@ -3657,6 +3804,7 @@ function TaskList({
 
 // ../desktop/src/Workbench.jsx
 import { Fragment as Fragment4, jsx as jsx9, jsxs as jsxs9 } from "react/jsx-runtime";
+var VIEW_TABS = ["workbench", "editor"];
 function Workbench({ ctx }) {
   const viewport = useValue(host.state.viewport);
   const api = useMemo5(() => createApi(ctx), [ctx]);
@@ -3681,6 +3829,9 @@ function Workbench({ ctx }) {
   const logCursorRef = useRef4(0);
   const logLinesRef = useRef4([]);
   const lastLogSeqRef = useRef4(-1);
+  const handleNewTextConsumed = useCallback2(() => {
+    setEditorOpenNewSignal(0);
+  }, []);
   const fetchLogs = useCallback2(async () => {
     if (logsBusyRef.current) return;
     logsBusyRef.current = true;
@@ -3774,6 +3925,7 @@ function Workbench({ ctx }) {
     };
   }, [ctx, pollMs, refreshBootstrap]);
   const entries = useMemo5(() => boot?.batch?.entries || [], [boot?.batch?.entries]);
+  const docTitles = useMemo5(() => workdocTitles(workdocs), [workdocs]);
   useEffect7(() => {
     const ids = new Set(entries.map((entry) => entry.id));
     setSelectedIds((prev) => {
@@ -3783,26 +3935,32 @@ function Workbench({ ctx }) {
   }, [entries]);
   const persistSetting = useCallback2(
     (patch) => {
-      void api.saveSettings(patch).catch(() => {
+      void api.saveSettings(patch).then((saved) => {
+        if (!saved || typeof saved !== "object") return;
+        setBoot((prev) => prev ? { ...prev, settings: saved } : prev);
+      }).catch(() => {
       });
     },
     [api]
   );
   async function requestFolder() {
     setActionError("");
+    let result;
     try {
-      const result = await ctx.files.requestFolder();
-      if (!result || !result.ok) {
-        setActionError(result?.message || result?.error || "Could not choose folder");
-        return null;
-      }
-      if (!result.folder) return null;
-      persistSetting({ last_folder: result.folder.path });
-      return result.folder;
+      result = await ctx.files.requestFolder();
     } catch (err) {
-      setActionError(errorMessage(err) || "Could not choose folder");
-      return null;
+      const message = errorMessage(err) || "Could not choose folder";
+      setActionError(message);
+      throw new Error(message);
     }
+    if (!result || !result.ok) {
+      const message = result?.message || result?.error || "Could not choose folder";
+      setActionError(message);
+      throw new Error(message);
+    }
+    if (!result.folder) return null;
+    persistSetting({ last_folder: result.folder.path });
+    return result.folder;
   }
   function updateBatch(batch) {
     if (!batch) return;
@@ -4029,6 +4187,14 @@ function Workbench({ ctx }) {
     setView("editor");
     setEditorOpenNewSignal((value) => value + 1);
   }
+  function handleViewTabKey(event, current) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = nextTabId(current, VIEW_TABS, event.key);
+    setView(next);
+    const el = document.getElementById(`ck-view-tab-${next}`);
+    if (el) el.focus();
+  }
   const settings = boot?.settings || null;
   const providers = settings?.providers || {};
   const activeProviderId = settings?.active_provider || "openrouter";
@@ -4050,7 +4216,7 @@ function Workbench({ ctx }) {
     stateText = "Configuration error";
     stateTone = "error";
   } else if (runRunning) {
-    stateText = `Working · ${progress.processed}/${progress.total}`;
+    stateText = `Working · ${progress.processed} of ${progress.total}`;
     stateTone = "accent";
   } else if (quickActive || bootQuickActive) {
     stateText = `Working · ${quickStatusLabel(activeQuickJob) || "Quick operation"}`;
@@ -4064,6 +4230,7 @@ function Workbench({ ctx }) {
   }
   const selectedEntries = entries.filter((entry) => selectedIds.has(entry.id));
   const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
+  const inspectorKey = selectedEntries.map((entry) => entry.id).join("|") || "empty";
   const narrow = Boolean(viewport && (viewport.narrow || typeof viewport.width === "number" && viewport.width < 760));
   return /* @__PURE__ */ jsxs9("div", { className: "ck-root", "data-narrow": narrow ? "true" : "false", children: [
     /* @__PURE__ */ jsxs9("header", { className: "ck-header", children: [
@@ -4076,24 +4243,32 @@ function Workbench({ ctx }) {
           /* @__PURE__ */ jsx9(
             "button",
             {
+              id: "ck-view-tab-workbench",
               type: "button",
               role: "tab",
               "aria-selected": view === "workbench" ? "true" : "false",
+              "aria-controls": "ck-view-panel-workbench",
+              tabIndex: view === "workbench" ? 0 : -1,
               className: "ck-tab",
               "data-active": view === "workbench" ? "true" : "false",
               onClick: () => setView("workbench"),
+              onKeyDown: (event) => handleViewTabKey(event, "workbench"),
               children: "Workbench"
             }
           ),
           /* @__PURE__ */ jsx9(
             "button",
             {
+              id: "ck-view-tab-editor",
               type: "button",
               role: "tab",
               "aria-selected": view === "editor" ? "true" : "false",
+              "aria-controls": "ck-view-panel-editor",
+              tabIndex: view === "editor" ? 0 : -1,
               className: "ck-tab",
               "data-active": view === "editor" ? "true" : "false",
               onClick: () => setView("editor"),
+              onKeyDown: (event) => handleViewTabKey(event, "editor"),
               children: "Editor"
             }
           )
@@ -4154,70 +4329,95 @@ function Workbench({ ctx }) {
         ] }),
         /* @__PURE__ */ jsx9("progress", { className: "ck-progress", max: Math.max(1, progress.total), value: progress.processed, "aria-label": "Run progress" })
       ] }) : null,
-      view === "editor" ? /* @__PURE__ */ jsx9(
-        EditorView,
+      /* @__PURE__ */ jsx9(
+        "div",
         {
-          ctx,
-          api,
-          workdocs,
-          setWorkdocs,
-          refreshWorkdocs,
-          onQuickActiveChange: setQuickActive,
-          onTaskAdded: handleEditorTaskAdded,
-          onPickFolder: requestFolder,
-          lastFolder: settings?.last_folder || "",
-          openNewSignal: editorOpenNewSignal
-        }
-      ) : /* @__PURE__ */ jsxs9(Fragment4, { children: [
-        /* @__PURE__ */ jsxs9("div", { className: "ck-add-toolbar", role: "toolbar", "aria-label": "Add to tasks", children: [
-          /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("files"), children: "Add files…" }),
-          /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("folder"), children: "Add folder…" }),
-          /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("web"), children: "Add web page…" }),
-          /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("youtube"), children: "Add YouTube…" }),
-          /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: openWriteText, children: "Write text" })
-        ] }),
-        /* @__PURE__ */ jsxs9("div", { className: "ck-workbench-grid", children: [
-          /* @__PURE__ */ jsx9(
-            TaskList,
+          id: "ck-view-panel-editor",
+          className: `ck-view-panel${view === "editor" ? "" : " ck-hidden"}`,
+          role: "tabpanel",
+          "aria-labelledby": "ck-view-tab-editor",
+          hidden: view !== "editor",
+          children: /* @__PURE__ */ jsx9(
+            EditorView,
             {
-              entries,
-              selectedIds,
-              activeRun,
-              lastRun,
-              runRunning,
-              runBusy,
-              onToggleSelect: toggleSelect,
-              onSelectAll: selectAll,
-              onSelectTask: selectTask,
-              onMove: (id, direction) => void moveEntry(id, direction),
-              onReorder: (sourceId, targetId) => void reorderByDrop(sourceId, targetId),
-              onRemove: (id) => void removeEntry(id),
-              onRemoveSelected: () => void removeSelected(),
-              onBulkDestination: () => void bulkSetDestinationPrompt(),
-              onRun: () => void runBatch(),
-              onCancelRun: () => void cancelRun(),
-              onRetryFailed: (id) => void retryFailed(id),
-              onRevealPath: (path) => void revealPath(path),
-              onOpenActivity: () => setActivityOpen(true),
-              onAddAction: setActiveDialog,
-              onWriteText: openWriteText
-            }
-          ),
-          /* @__PURE__ */ jsx9(
-            TaskInspector,
-            {
-              selectedEntries,
-              entry: singleEntry,
-              onApply: applyEntryPatch,
-              onRemove: (id) => void removeEntry(id),
-              onRemoveSelected: () => void removeSelected(),
-              onBulkOperation: applyBulkOperation,
-              onBulkDestination: bulkSetDestination,
-              onPickFolder: requestFolder
+              ctx,
+              api,
+              workdocs,
+              setWorkdocs,
+              refreshWorkdocs,
+              onQuickActiveChange: setQuickActive,
+              onTaskAdded: handleEditorTaskAdded,
+              onPickFolder: requestFolder,
+              lastFolder: settings?.last_folder || "",
+              openNewSignal: editorOpenNewSignal,
+              onNewTextConsumed: handleNewTextConsumed
             }
           )
-        ] })
-      ] })
+        }
+      ),
+      /* @__PURE__ */ jsxs9(
+        "div",
+        {
+          id: "ck-view-panel-workbench",
+          className: `ck-view-panel${view === "workbench" ? "" : " ck-hidden"}`,
+          role: "tabpanel",
+          "aria-labelledby": "ck-view-tab-workbench",
+          hidden: view !== "workbench",
+          children: [
+            /* @__PURE__ */ jsxs9("div", { className: "ck-add-toolbar", role: "toolbar", "aria-label": "Add to tasks", children: [
+              /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("files"), children: "Add files…" }),
+              /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("folder"), children: "Add folder…" }),
+              /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("web"), children: "Add web page…" }),
+              /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: () => setActiveDialog("youtube"), children: "Add YouTube…" }),
+              /* @__PURE__ */ jsx9("button", { type: "button", className: "ck-btn", onClick: openWriteText, children: "Write text" })
+            ] }),
+            /* @__PURE__ */ jsxs9("div", { className: "ck-workbench-grid", children: [
+              /* @__PURE__ */ jsx9(
+                TaskList,
+                {
+                  entries,
+                  selectedIds,
+                  titles: docTitles,
+                  activeRun,
+                  lastRun,
+                  runRunning,
+                  runBusy,
+                  onToggleSelect: toggleSelect,
+                  onSelectAll: selectAll,
+                  onSelectTask: selectTask,
+                  onMove: (id, direction) => void moveEntry(id, direction),
+                  onReorder: (sourceId, targetId) => void reorderByDrop(sourceId, targetId),
+                  onRemove: (id) => void removeEntry(id),
+                  onRemoveSelected: () => void removeSelected(),
+                  onBulkDestination: () => void bulkSetDestinationPrompt(),
+                  onRun: () => void runBatch(),
+                  onCancelRun: () => void cancelRun(),
+                  onRetryFailed: (id) => void retryFailed(id),
+                  onRevealPath: (path) => void revealPath(path),
+                  onOpenActivity: () => setActivityOpen(true),
+                  onAddAction: setActiveDialog,
+                  onWriteText: openWriteText
+                }
+              ),
+              /* @__PURE__ */ jsx9(
+                TaskInspector,
+                {
+                  selectedEntries,
+                  entry: singleEntry,
+                  titles: docTitles,
+                  onApply: applyEntryPatch,
+                  onRemove: (id) => void removeEntry(id),
+                  onRemoveSelected: () => void removeSelected(),
+                  onBulkOperation: applyBulkOperation,
+                  onBulkDestination: bulkSetDestination,
+                  onPickFolder: requestFolder
+                },
+                inspectorKey
+              )
+            ] })
+          ]
+        }
+      )
     ] }),
     activeDialog === "files" || activeDialog === "folder" ? /* @__PURE__ */ jsx9(
       SourcePickerDialog,
@@ -4271,6 +4471,7 @@ function Workbench({ ctx }) {
         lastRun,
         recentRuns: boot?.recent_runs || [],
         entries,
+        titles: docTitles,
         quickJobs,
         logs,
         onClearLogs: clearLogs,
@@ -4359,6 +4560,7 @@ var CSS = `
 .ck-alert[data-kind="ok"]{border-color:var(--ck-success);color:var(--ck-success)}
 .ck-alert p{margin:0}
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
+.ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}
 .ck-editor-columns{display:grid;grid-template-columns:minmax(180px,.65fr) minmax(0,1.35fr);gap:10px;align-items:start}
 .ck-stack{display:flex;flex-direction:column;gap:9px;min-width:0}
@@ -4460,7 +4662,7 @@ textarea.ck-input{resize:vertical}
 .ck-proposed .ck-textarea-code{min-height:130px}
 .ck-history .ck-textarea-code{min-height:120px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
-.ck-hidden{display:none}
+.ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
   display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
   background:var(--ui-bg-chrome,var(--ui-bg-editor))}

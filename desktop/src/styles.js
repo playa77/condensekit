@@ -75,6 +75,7 @@ export const CSS = `
 .ck-alert[data-kind="ok"]{border-color:var(--ck-success);color:var(--ck-success)}
 .ck-alert p{margin:0}
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
+.ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}
 .ck-editor-columns{display:grid;grid-template-columns:minmax(180px,.65fr) minmax(0,1.35fr);gap:10px;align-items:start}
 .ck-stack{display:flex;flex-direction:column;gap:9px;min-width:0}
@@ -176,7 +177,7 @@ textarea.ck-input{resize:vertical}
 .ck-proposed .ck-textarea-code{min-height:130px}
 .ck-history .ck-textarea-code{min-height:120px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
-.ck-hidden{display:none}
+.ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
   display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
   background:var(--ui-bg-chrome,var(--ui-bg-editor))}

@@ -29,10 +29,31 @@ APPROVAL_BYPASS_ENV = (
     "HERMES_YOLO_MODE",
     "HERMES_YOLO",
     "HERMES_ACCEPT_HOOKS",
+    "HERMES_ACP_AUTO_APPROVE",
     "HERMES_IGNORE_RULES",
     "HERMES_SAFE_MODE",
     "HERMES_IGNORE_USER_CONFIG",
     "HERMES_EXEC_ASK",
+)
+# Runtime-only variables Hermes keeps for a delegated child. Provider keys and
+# unrelated secrets are deliberately excluded.
+RUNTIME_ENV_ALLOWLIST = (
+    "PATH",
+    "HOME",
+    "HERMES_HOME",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "TERM",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PATHEXT",
+    "COMSPEC",
 )
 _APPROVAL_DENIAL = re.compile(
     r"(?i)(?:approval|permission|allowlist|policy)[^\n]{0,100}"
@@ -156,6 +177,20 @@ def _terminate_group(proc: subprocess.Popen) -> None:
             proc.kill()
         except ProcessLookupError:
             pass
+
+
+def minimal_profile_env(profile_home: Path | str | None = None) -> dict[str, str]:
+    """Build a scrubbed child environment for the serving Hermes profile."""
+    env = {
+        name: os.environ[name]
+        for name in RUNTIME_ENV_ALLOWLIST
+        if name in os.environ and name != "HERMES_HOME"
+    }
+    if profile_home is not None and str(profile_home):
+        env["HERMES_HOME"] = str(profile_home)
+    for name in APPROVAL_BYPASS_ENV:
+        env.pop(name, None)
+    return env
 
 
 def fallback_child_env() -> dict[str, str]:

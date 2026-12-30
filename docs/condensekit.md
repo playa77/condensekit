@@ -93,7 +93,7 @@ condensekit is a private, single-user Ubuntu desktop workbench that turns local 
 | P-07 | Polite network citizenship | Browser identity, real request headers, bounded backoff with at most a small fixed number of attempts, never a retry loop, and a shared politeness gap between consecutive YouTube runs. *(E-013, E-015)* |
 | P-08 | Local-first with open-standard boundaries | Model access uses the OpenAI-compatible chat-completions protocol, so any conforming endpoint works, including a local one. Optional services have a direct fallback. Configuration and outputs are local files. *(E-020, E-022)* |
 | P-09 | Explicit consent for costly delegated work | No deep research runs until the user clicks Run. Analysis and research children are launched only on explicit user action. *(E-019)* |
-| P-10 | Secrets stay local and out of logs | Keys live in a 0600 local config file, are masked in the UI, and are redacted from every log record. *(E-021, E-032)* |
+| P-10 | Secrets stay local and out of logs | Keys live in Hermes profile secret storage, are write-only and masked in the UI, and are redacted from every log record. *(E-021, E-032)* |
 
 ### 2.4 Non-goals
 
@@ -209,7 +209,7 @@ graph TD
 | Acquisition | Document extractor, web fetcher, YouTube transcript fetcher | Pure in-memory extraction; polite fetching with bounded backoff; save-once captures | E-010, E-013, E-015 |
 | Processing engines | Visible-word counter, chunker, summarization, transform, suggestion | Markdown-rendered word counts; map-reduce chunking; length retry loop; translation/proofreading; topic suggestion | E-006, E-007, E-008, E-009, E-012, E-018 |
 | Model transport | OpenAI-compatible client | Provider headers, reasoning-effort pin, bounded retries, error classification, cancellation-aware waits | E-022, E-023 |
-| Local state and output | Config store, output writer, logging | 0600/0700 config, atomic writes, rotating redacted log | E-021, E-029, E-032 |
+| Local state and output | Config store, output writer, logging | Hermes-managed plugin settings and profile secrets, atomic outputs, rotating redacted log | E-021, E-029, E-032 |
 | Hermes integration | Prompt builders, child runner, report collector | Headless one-shot child, process-group kill on cancel, report verification and copy | E-016, E-017, E-018 |
 | External boundaries | Model endpoint, websites/Exa, YouTube, Hermes CLI | See §9 for what leaves the machine under which condition | E-013, E-015, E-016, E-022 |
 
@@ -313,13 +313,13 @@ Model calls shall issue `POST {base_url}/chat/completions` with a bearer authori
 HTTP 401/403 shall raise an authentication error that is never retried and halts the remaining batch to avoid guaranteed-bad requests. HTTP 429 and 5xx shall be retried up to three times with cancellation-aware waits of 1, 2, and 4 seconds, then surfaced as a rate-limit or API error. Connection and timeout failures shall be retried up to two times. An HTTP 200 with null or empty content (for example a reasoning model spending its budget on reasoning only) shall be retried once, then surfaced as an empty-content error. Malformed payloads and other non-2xx statuses shall fail without retry. The default per-request timeout shall be 300 seconds, configurable from 10 to 600 seconds. *(E-023)*
 
 **FR-26 — Configuration persistence and validation.**
-Configuration shall be stored as a JSON object at `~/.config/condensekit/config.json` (overridable through an environment variable). The schema version shall be 2; older version-1 files shall migrate on read (single ratio lists, legacy single model identifiers). Additive fields absent from older files shall load with documented defaults. Saving shall validate the complete configuration, reject out-of-range values, reject missing provider entries, reject malformed model identifiers, and write atomically. The file shall be created with mode 0600 and its directory with mode 0700 from the moment of creation, so a crash can never expose keys. A corrupt or unreadable configuration shall produce a startup error dialog offering reset to defaults or exit. The full field table appears in §6.4. *(E-020, E-021)*
+Non-secret configuration shall be stored in Hermes plugin settings (`plugins.entries.condensekit.settings.config`), and provider and Exa keys shall be stored as declared secrets in the active Hermes profile's secret storage (`$HERMES_HOME/.env`), never in plugin settings JSON or responses. On first load, when plugin settings have no CondenseKit configuration and a legacy `~/.config/condensekit/config.json` exists, the legacy file shall be validated, migrated once into Hermes plugin settings and declared profile secrets, and then removed (or scrubbed of key material if removal fails); a leftover legacy file found alongside existing settings shall likewise be removed or scrubbed. The schema version shall be 2; older version-1 data shall migrate on read (single ratio lists, legacy single model identifiers). Additive fields absent from older data shall load with documented defaults. Saving shall validate the complete configuration, reject out-of-range values, reject missing provider entries, reject malformed model identifiers, and write atomically to Hermes storage. A corrupt or unreadable configuration shall not be silently overwritten; it shall surface an error and offer an explicit reset to defaults that discards stored keys. The full field table appears in §6.4. *(E-020, E-021)*
 
 **FR-27 — Settings dialog.**
-Settings shall expose: active provider; each provider's base URL and masked API key with an optional show-all toggle; model identifier for the active provider; context window tokens; ratio tolerance percentage; maximum ratio retries; request timeout seconds; Exa API key (masked); and Hermes CLI command. Validation failures shall show a visible warning and keep the dialog open. Saving shall merge edited fields into the loaded configuration and shall never reset unedited fields such as a stored YouTube URL. *(E-030, E-031)*
+Settings shall expose: active provider; each provider's base URL and write-only API key entry with masked presence only (no show-all or reveal toggle); model identifier for the active provider; context window tokens; ratio tolerance percentage; maximum ratio retries; request timeout seconds; Exa API key (write-only and masked); and Hermes CLI command. Validation failures shall show a visible warning and keep the dialog open. Saving shall merge edited fields into the loaded configuration and shall never reset unedited fields such as a stored YouTube URL. *(E-030, E-031)*
 
 **FR-28 — Persisted user selections.**
-The application shall persist and restore the last selected folder, selected ratios, word-target selection (0 means off), last used YouTube URL, last used web URL, Exa key, and Hermes command. Ratio, word-target, and URL edits shall persist as they happen; a Settings save shall preserve them. *(E-021, E-030)*
+The application shall persist and restore the last selected folder, last used YouTube URL, last used web URL, Exa key, and Hermes command. Task dialogs shall default to Summarize with the 10× ratio and shall no longer restore `last_ratios` or `last_words_target`; those fields remain accepted in stored configuration for compatibility. URL and destination edits shall persist as they happen; a Settings save shall preserve them. *(E-021, E-030)*
 
 **FR-29 — Run preconditions and input guards.**
 Before starting any run the application shall validate: a valid folder; at least one length target or the analysis option; an API key for the active provider when any summarization, translation, proofreading, or topic-suggestion work will run; non-empty paste text for paste actions; a full `http(s)` URL for web mode; a valid YouTube identifier or URL for video mode; non-empty instructions for deep research; and a resolvable Hermes CLI before deep research. Invalid input shall be logged as an error and no worker shall start. A non-blocking banner shall be shown while the active provider has no API key. Analysis-only folder runs and deep-research runs do not require the app API key. *(E-030, E-031)*
@@ -333,7 +333,7 @@ The Cancel control shall request cooperative cancellation of the active worker. 
 Progress shall be reported through the worker's progress signal, with the progress bar reflecting completed target steps where targets exist; fetch stages and Hermes-delegated runs report progress through timestamped log lines. Log lines shall use the local time, name a source and optional `@tag`, and use the status words `OK`, `SKIPPED`, `ERROR`, `CANCELLED`, or `FATAL`. Each completed batch shall log counts of succeeded, skipped, and failed items and whether it was cancelled. Successful summary lines shall include actual words, target words, and an off-target warning when tolerance was missed. Analysis and research log lines shall include the deliverable paths and an extracted summary line. *(E-030, E-032)*
 
 **FR-32 — Diagnostic logging and secret redaction.**
-The application shall log to a rotating file at `~/.local/state/condensekit/app.log` (2 MB per file, three backups, overridable by an environment variable) and to standard error. Default level shall be INFO, with DEBUG enabled by an environment variable. Every log handler and the logger itself shall pass records through a redaction filter that replaces all configured provider keys and the Exa key with `[REDACTED]` and scrubs bearer tokens, including keys added or rotated after startup. Keys shall never appear in status output, written outputs, or log lines. *(E-021, E-032)*
+The application shall log to a rotating file at `~/.local/state/condensekit/app.log` (2 MB per file, three backups, overridable by an environment variable) and to standard error. Default level shall be INFO, with DEBUG enabled by an environment variable. Every log handler and the logger itself shall pass records through a redaction filter that replaces all configured provider keys and the Exa key with `[REDACTED]` and scrubs bearer tokens, including keys added or rotated after startup. Provider and Exa keys are write-only: responses expose only masked presence and a short suffix, with no show-all or reveal action. Keys shall never appear in status output, written outputs, or log lines. *(E-021, E-032)*
 
 ### 4.8 Packaging and launch
 
@@ -352,7 +352,7 @@ The application shall be built as a one-file executable for Ubuntu x86_64 that b
 | NFR-04 | Bounded network behavior | Model retries: at most 3 transient retries (1/2/4 s) and 2 network retries; empty-content retry once; direct page fetch at most 3 attempts (10/30 s); YouTube at most 2 requests per run with a 2-second shared gap; Exa one bounded retry; all waits cancellation-aware | E-013, E-015, E-023 |
 | NFR-05 | Failure isolation | A per-file extraction, fetch, or model failure shall be logged, counted as failed, and shall not abort the batch; only authentication failure halts the batch; unexpected errors are caught so the UI is never wedged | E-028, E-030 |
 | NFR-06 | Data integrity | Atomic output writes via a 0600 temporary file, fsync, and replace; direct-write fallback for restrictive mounts; no source mutation; no silent overwrite of summary or analysis outputs | E-004, E-005, E-029 |
-| NFR-07 | Security | Config file 0600 and directory 0700; HTTPS enforcement with localhost exception; masked key fields; log redaction; no shell interpolation for file operations; archive formats read in memory without extraction to disk; outputs constructed inside the selected folder | E-021, E-029, E-032 |
+| NFR-07 | Security | Hermes-managed plugin settings and profile secrets; write-only masked key fields with no reveal action; HTTPS enforcement with localhost exception; log redaction; no shell interpolation for file operations; archive formats read in memory without extraction to disk; outputs constructed inside the selected folder | E-021, E-029, E-032 |
 | NFR-08 | Privacy | No telemetry, analytics, or cloud storage; document content leaves the machine only to the chosen model endpoint (or optional Exa, target website, YouTube, or Hermes child as selected); see §9 | E-013, E-015, E-022, E-032 |
 | NFR-09 | Observability | Rotating log file plus stderr; redaction on every handler; actionable error text including HTTP status, failure class, and session-browsing hint for Hermes failures | E-016, E-032 |
 | NFR-10 | Maintainability and testability | Layered separation; constructor injection from a single composition root; typed error taxonomy; unit and integration tests using mocked HTTP and a stub Hermes executable; 433 tests pass at the analysis revision; project docs report lint and type-check clean | E-025, E-026, E-037 |
@@ -394,7 +394,7 @@ The application shall be built as a one-file executable for Ubuntu x86_64 that b
 | Hermes | Prompt builders | Slug rules, kind notes, analysis and research prompts, deliverable path derivation, report path helper | Plain Python | E-017 |
 | Hermes | Child runner | Resolve CLI, launch headless one-shot session, stream output, verify report, kill process group | subprocess, threading | E-016, E-022 |
 | Hermes | Report collector | Atomic report copy, bottom-line/executive-summary extraction | Plain Python | E-017 |
-| Local state | Config store | Load, validate, migrate, atomically save 0600 JSON | Plain Python | E-020, E-021 |
+| Local state | Config store | Load, validate, migrate Hermes plugin settings and profile secrets | Plain Python | E-020, E-021 |
 | Local state | Output writer | Atomic write with direct fallback; daily sequence allocation | Plain Python | E-003, E-029 |
 | Local state | Logging | Rotating file and stderr handlers; secret-redaction filter; mutable secret registry | logging | E-032 |
 | Packaging | Build | PyInstaller spec, metadata bundling, desktop launcher template | PyInstaller | E-033 |
@@ -441,7 +441,7 @@ The application has no database. The following in-memory records and local files
 
 ### 6.4 Configuration schema
 
-Location: `~/.config/condensekit/config.json`; environment override supported for the config path. File mode 0600, directory mode 0700. Schema version 2; older files migrate on load; saves always write schema 2.
+Location: non-secret configuration in Hermes plugin settings (`plugins.entries.condensekit.settings.config`); provider and Exa keys as declared secrets in the active Hermes profile's secret storage (`$HERMES_HOME/.env`: `CONDENSEKIT_OPENROUTER_API_KEY`, `CONDENSEKIT_OPENCODE_GO_API_KEY`, `CONDENSEKIT_EXA_API_KEY`). A legacy `~/.config/condensekit/config.json` is validated, migrated once into Hermes settings and secrets on first load, and removed (or scrubbed of key material if removal fails). Hermes owns private storage permissions; CondenseKit never writes keys into plugin settings JSON. Schema version 2; older data migrates on load; saves always write schema 2.
 
 | Setting | Type and range | Default | Purpose |
 | --- | --- | --- | --- |
@@ -449,26 +449,27 @@ Location: `~/.config/condensekit/config.json`; environment override supported fo
 | `active_provider` | `openrouter` or `opencode_go` | `openrouter` | Selected gateway |
 | `model_id` | String mirror of the active provider's model | OpenRouter default | Legacy compatibility mirror |
 | `last_folder` | String | empty | Last selected working folder |
-| `last_ratios` | List of integers drawn from 5, 10, 20; legacy single `last_ratio` migrated | `[10]` | Restored ratio selection |
+| `last_ratios` | List of integers drawn from 5, 10, 20; legacy single `last_ratio` migrated | `[10]` | Accepted legacy field; not restored |
 | `ratio_tolerance_pct` | Integer 5–50 | 15 | Allowed deviation from target visible words |
 | `max_ratio_retries` | Integer 0–5 | 2 | Maximum corrective length retries |
 | `context_window_tokens` | Integer 4,096–1,000,000 | 32,000 | Context budget for single-pass and map-reduce decisions |
 | `request_timeout_sec` | Integer 10–600 | 300 | Per-request model timeout |
 | `last_youtube_url` | String | empty | Restored YouTube input |
-| `last_words_target` | Integer; 0 or 20–10,000 | 0 | Restored word-target selection; 0 means off |
+| `last_words_target` | Integer; 0 or 20–10,000 | 0 | Accepted legacy field; not restored; 0 means off |
 | `last_web_url` | String | empty | Restored web-page URL |
-| `exa_api_key` | String; masked and redacted | empty | Optional Exa retrieval key |
+| `exa_api_key` | Declared secret `CONDENSEKIT_EXA_API_KEY` in Hermes profile secrets; write-only, masked and redacted | empty | Optional Exa retrieval key |
 | `hermes_command` | Non-empty string | `hermes` | Hermes CLI command for analysis/research |
-| `providers.openrouter` | Object: label, base_url, api_key, model_id | Label OpenRouter; base `https://openrouter.ai/api/v1`; model `z-ai/glm-5.3-flash`; key empty | OpenRouter profile |
-| `providers.opencode_go` | Object: label, base_url, api_key, model_id | Label OpenCode Go; base `https://opencode.ai/inference/go/openai/v1`; model `glm-5.3-flash`; key empty | OpenCode Go profile |
+| `providers.openrouter` | Object: label, base_url, model_id in plugin settings; api_key stored as declared secret `CONDENSEKIT_OPENROUTER_API_KEY` (write-only) | Label OpenRouter; base `https://openrouter.ai/api/v1`; model `z-ai/glm-5.3-flash`; key empty | OpenRouter profile |
+| `providers.opencode_go` | Object: label, base_url, model_id in plugin settings; api_key stored as declared secret `CONDENSEKIT_OPENCODE_GO_API_KEY` (write-only) | Label OpenCode Go; base `https://opencode.ai/inference/go/openai/v1`; model `glm-5.3-flash`; key empty | OpenCode Go profile |
 
-Additional environment controls observed for testing and diagnostics: configuration path override, log path override, debug log level, and the XDG cache base used for the shared YouTube politeness stamp. *(E-021, E-032)*
+Additional environment controls observed for development and diagnostics: legacy configuration migration path override (`CONDENSEKIT_CONFIG_PATH`, intended for development and tests), log path override, debug log level, and the XDG cache base used for the shared YouTube politeness stamp. *(E-021, E-032)*
 
 ### 6.5 Filesystem and naming conventions
 
 | Artifact | Location or pattern | Evidence |
 | --- | --- | --- |
-| Configuration | `~/.config/condensekit/config.json`, mode 0600 in directory 0700 | E-021 |
+| Configuration | Hermes plugin settings (`plugins.entries.condensekit.settings.config`) and declared profile secrets (`$HERMES_HOME/.env`: `CONDENSEKIT_OPENROUTER_API_KEY`, `CONDENSEKIT_OPENCODE_GO_API_KEY`, `CONDENSEKIT_EXA_API_KEY`) | E-021 |
+| Legacy configuration | `~/.config/condensekit/config.json`; migrated once into Hermes settings/secrets on first load, then removed or scrubbed | E-021 |
 | Diagnostic log | `~/.local/state/condensekit/app.log` (rotating, 2 MB × 3 backups) | E-032 |
 | Ratio summary | `<folder>/<stem>.5x.md`, `.10x.md`, `.20x.md` | E-003 |
 | Word-target summary | `<folder>/<stem>.<N>w.md`, N from 20 to 10,000 | E-003 |
@@ -664,7 +665,7 @@ A delegated action shall:
 - New settings shall be additive and load with defaults when absent from older files; the schema version increments only for breaking changes.
 - Validation ranges shall be explicit; save-time validation shall reject invalid configurations rather than writing them.
 - Legacy migrations shall heal known-bad shipped values without overriding user-customized values.
-- Secrets shall be stored only in the 0600 configuration file (or supplied through it), masked in the UI, redacted from logs, and never written to outputs.
+- Secrets shall be stored only in the active Hermes profile secret storage (or supplied through it), never in plugin settings JSON, exposed only as write-only masked presence with no reveal action, redacted from logs, and never written to outputs.
 - The config store shall expose a single load/save/validate surface; Settings shall merge edited fields and preserve unedited ones. *(E-020, E-021, E-030, E-032)*
 
 ### 8.7 Extension compliance checklist
@@ -681,9 +682,9 @@ Every new source kind, output kind, provider, or delegated skill shall preserve:
 | --- | --- | --- | --- |
 | Source documents and saved captures | Selected folder | Only when summarized, transformed, suggested, or delegated | Chosen model endpoint receives prompt text; Hermes child reads the source path; target website or Exa receives the URL; YouTube receives the video identifier and caption request |
 | Pasted text | Paste area; daily `.txt` copy when a file-based action needs it | Only on model, transform, suggestion, or Hermes actions | Model endpoint receives the text; Hermes child receives the saved `.txt` path |
-| API keys and Exa key | Local config, 0600 | Yes, as request credentials | Sent only to the respective service in authorization headers |
+| API keys and Exa key | Active Hermes profile secret storage (`$HERMES_HOME/.env`) | Yes, as request credentials | Sent only to the respective service in authorization headers |
 | Summaries, analysis copies, research copies | Selected folder; research tree under `~/RESEARCH/` | No | Local files only |
-| Configuration | Local config file | No | Local only |
+| Configuration | Hermes plugin settings and profile secrets | No | Local only |
 | Log | Local rotating log and stderr | No | Redacted; secrets replaced with `[REDACTED]`; bearer tokens scrubbed |
 | Hermes child session data | Local Hermes session store and `~/RESEARCH/<slug>/` | Yes, through the child's own configured provider and web tools | The child's provider configuration and skill behavior, independent of the app's provider settings |
 | Shared YouTube politeness stamp | Local cache file | No | Local only |
@@ -697,7 +698,7 @@ graph TD
   subgraph LOCAL["Stays on this machine"]
     L1["Source documents and saved captures"]
     L2["Summaries, analysis copies, research reports"]
-    L3["Config file with API keys at 0600"]
+    L3["Hermes plugin settings and profile secrets"]
     L4["Redacted diagnostic log"]
     L5["Local Hermes child session"]
     L6["Shared YouTube politeness stamp"]
@@ -754,7 +755,7 @@ The following shall not be introduced:
 
 ### 9.5 Retention and user control
 
-- All persistence is local and user-visible: selected-folder outputs, `~/RESEARCH/<slug>/` trees, the config file, the log file, and the shared YouTube stamp.
+- All persistence is local and user-visible: selected-folder outputs, `~/RESEARCH/<slug>/` trees, Hermes plugin settings and profile secrets, the log file, and the shared YouTube stamp.
 - Nothing is uploaded except the data explicitly needed for the chosen action (see §9.1). There is no synchronization or backup.
 - Deleting an output, capture, or research tree is the user's explicit refresh or cleanup control; the application regenerates on the next run when the output is absent.
 - Deleting or clearing the config removes stored API keys.
@@ -875,7 +876,7 @@ try then fallback; Exa text cap 200,000 chars | Observed | `src/condensekit/web/
 | E-029 | Output writer: temp file 0600 + fsync + replace with cleanup; direct-write fallback on OSError; typed write error; paths confined to chosen folder | Observed | `src/condensekit/files/writer.py`, `tests/unit/test_writer.py` | High |
 | E-030 | UI composition; settings fields and validation warning; missing-key banner; settings save preserves unedited fields; immediate persistence of ratios, word target, last folder, last URLs | Observed | `src/condensekit/ui/main_window.py`, `src/condensekit/ui/settings_dialog.py`, `src/condensekit/ui/research_panel.py`, `tests/unit/test_ui.py` | High |
 | E-031 | Preconditions and guards: target-or-analysis requirement; API key checks; non-empty paste; valid web URL; valid YouTube id; instructions; Hermes CLI resolution; auth error halts batch | Observed | `src/condensekit/ui/main_window.py`, `src/condensekit/workers/source_runner.py`, `src/condensekit/workers/runner.py`, tests | High |
-| E-032 | Logging: rotating file 2 MB × 3 at `~/.local/state/condensekit/app.log` (env override), stderr handler, INFO/DEBUG env switch, redaction of all configured keys and bearer tokens through a mutable secret registry, key fields masked in UI with reveal toggle | Observed | `src/condensekit/observability/logging_setup.py`, `src/condensekit/app.py`, `src/condensekit/ui/settings_dialog.py`, `tests/unit/test_logging_setup.py`, `tests/unit/test_secret_registry.py` | High |
+| E-032 | Logging: rotating file 2 MB × 3 at `~/.local/state/condensekit/app.log` (env override), stderr handler, INFO/DEBUG env switch, redaction of all configured keys and bearer tokens through a mutable secret registry, key fields write-only and masked in UI (no reveal toggle) | Observed | `src/condensekit/observability/logging_setup.py`, `src/condensekit/app.py`, `src/condensekit/ui/settings_dialog.py`, `tests/unit/test_logging_setup.py`, `tests/unit/test_secret_registry.py` | High |
 | E-033 | Packaging: PyInstaller one-file x86_64 ELF, metadata bundled so version reports, desktop launcher template, package version 1.2.0; only runtime exception is Hermes CLI for analysis/research | Observed and reported | `pyproject.toml`, `pyinstaller/`, `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md` | High |
 | E-034 | Design document claims Ubuntu 24.04/26.04 X11 and Wayland testing | Reported | `docs/Design Document.md` §8 | Low-medium |
 | E-035 | v1.3 intermediate source-file layer withdrawn; revert carried in main; `.source.md` files are ordinary sources again | Reported | `docs/releases/v1.2.0-rc2/RELEASE-NOTES.md`, `docs/releases/v1.2.0-rc3/RELEASE-NOTES.md`, git history | High |

@@ -176,7 +176,7 @@ class BatchRunner:
             if self._active_id is not None:
                 active = self._runs.get(self._active_id)
                 if active is None or active.get("status") == "running":
-                    raise BusyError("A batch is already running")
+                    raise BusyError("A run is already in progress")
                 # Terminal state is published just before the worker releases the
                 # lease. Clear that finished run here if a caller starts immediately.
                 self._release_active(self._active_id)
@@ -185,7 +185,7 @@ class BatchRunner:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 handle.close()
-                raise BusyError("Another Hermes backend is running a CondenseKit batch") from None
+                raise BusyError("Another Hermes backend is running a CondenseKit run") from None
             self._lock_handle = handle
             run_id = "run_" + uuid.uuid4().hex[:16]
             run = {
@@ -237,9 +237,9 @@ class BatchRunner:
             self._publish(run)
         except Exception as exc:  # never leave the worker wedged
             run["status"] = "failed"
-            run["fatal"] = f"Fatal batch error: {exc}"
+            run["fatal"] = f"Fatal run error: {exc}"
             run["finished_at"] = _now()
-            _logger.error("Batch @fatal FATAL %s", exc)
+            _logger.error("Run @fatal FATAL %s", exc)
             self._publish(run)
         finally:
             self._release_active(run["id"])
@@ -270,7 +270,7 @@ class BatchRunner:
                 cancel.set()
             run = self._runs.get(run_id) or self.store.load_run(run_id)
             if run is None:
-                raise CondenseError("Unknown batch run")
+                raise CondenseError("Unknown run")
             run["cancelled"] = True
             return self._public(run)
 
@@ -403,7 +403,7 @@ class BatchRunner:
             if halted:
                 if item["status"] == "queued":
                     item["status"] = "cancelled"
-                    item["message"] = "Not run: batch halted after authentication failure"
+                    item["message"] = "Not run: run halted after authentication failure"
                 continue
             if item["status"] == "error":
                 _logger.error("%s ERROR %s", item["source_display"], item["message"])
@@ -415,8 +415,8 @@ class BatchRunner:
                 continue
             if item["duplicate"]:
                 item["status"] = "skipped"
-                item["message"] = "Duplicate work already planned earlier in this batch"
-                _logger.info("%s @%s SKIPPED duplicate batch item", item["source_display"], item["step"])
+                item["message"] = "Duplicate work already planned earlier in this run"
+                _logger.info("%s @%s SKIPPED duplicate run item", item["source_display"], item["step"])
                 continue
             item["status"] = "running"
             self._publish(run)
@@ -432,7 +432,7 @@ class BatchRunner:
                 item["status"] = "error"
                 item["message"] = str(exc)
                 halted = True
-                run["fatal"] = f"Authentication failure halted the batch: {exc}"
+                run["fatal"] = f"Authentication failure halted the run: {exc}"
                 _logger.error("%s @%s ERROR %s", item["source_display"], item["step"], exc)
             except OutputExists as exc:
                 item["status"] = "skipped"
@@ -461,7 +461,7 @@ class BatchRunner:
         else:
             run["status"] = "completed"
         _logger.info(
-            "Batch @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s",
+            "Run @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s",
             "OK" if run["status"] == "completed" else run["status"].upper(),
             counts["ok"], counts["skipped"], counts["failed"], counts["cancelled"], cancel.is_set(),
         )

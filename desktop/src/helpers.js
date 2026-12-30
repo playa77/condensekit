@@ -1,6 +1,16 @@
 // Pure helpers shared by the CondenseKit desktop UI and its node tests.
 // Keep this module free of React and SDK imports.
 
+export const FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  '[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',')
+
 export const DEFAULT_EXTENSIONS = [
   '.txt',
   '.md',
@@ -243,7 +253,7 @@ export function cleanSource(source) {
     return { kind: 'youtube', ref: source.ref }
   }
   if (source.kind === 'workdoc') {
-    if (typeof source.doc_id !== 'string' || !source.doc_id) throw new ValidationError('Working document source needs a doc_id')
+    if (typeof source.doc_id !== 'string' || !source.doc_id) throw new ValidationError('Working text source needs a doc_id')
     const clean = { kind: 'workdoc', doc_id: source.doc_id }
     if (typeof source.revision === 'string' && source.revision) clean.revision = source.revision
     return clean
@@ -265,13 +275,43 @@ export function cleanSources(sources) {
   return result
 }
 
-export function sourceLabel(source) {
+export function workdocTitles(workdocs) {
+  const titles = {}
+  if (!workdocs) return titles
+  const entries = workdocs instanceof Map
+    ? workdocs.entries()
+    : Array.isArray(workdocs)
+      ? workdocs.filter(doc => doc && doc.id).map(doc => [doc.id, doc.title])
+      : Object.entries(workdocs)
+  for (const [id, value] of entries) {
+    if (!id) continue
+    titles[id] = typeof value === 'string' ? value : String(value?.title || '')
+  }
+  return titles
+}
+
+export function workdocTitle(titles, docId, fallback = 'Working text') {
+  if (!titles || !docId) return fallback
+  if (titles instanceof Map) {
+    const value = titles.get(docId)
+    const title = typeof value === 'string' ? value : value?.title
+    return title || fallback
+  }
+  if (typeof titles === 'object') {
+    const value = titles[docId]
+    const title = typeof value === 'string' ? value : value?.title
+    return title || fallback
+  }
+  return fallback
+}
+
+export function sourceLabel(source, titles) {
   if (!source) return ''
   if (source.kind === 'file') return basename(source.path)
   if (source.kind === 'folder') return `Folder: ${basename(source.path)}`
   if (source.kind === 'url') return source.url
   if (source.kind === 'youtube') return `YouTube: ${source.ref}`
-  if (source.kind === 'workdoc') return `Text: ${source.title || source.doc_id}`
+  if (source.kind === 'workdoc') return `Text: ${source.title || workdocTitle(titles, source.doc_id)}`
   return String(source.kind || 'source')
 }
 
@@ -280,13 +320,13 @@ export function basename(path) {
   return parts.length ? parts[parts.length - 1] : String(path || '')
 }
 
-export function summarizeSources(sources) {
+export function summarizeSources(sources, titles) {
   const counts = { file: 0, folder: 0, url: 0, youtube: 0, workdoc: 0 }
   const labels = []
   const sourceList = Array.isArray(sources) ? sources : []
   for (const source of sourceList) {
     if (source && source.kind in counts) counts[source.kind] += 1
-    const label = sourceLabel(source)
+    const label = sourceLabel(source, titles)
     if (label) labels.push(label)
   }
   const parts = []
@@ -298,9 +338,9 @@ export function summarizeSources(sources) {
   return { counts, labels, text: parts.join(' · ') || 'No sources' }
 }
 
-export function taskSourceTitle(sources) {
+export function taskSourceTitle(sources, titles) {
   const list = Array.isArray(sources) ? sources : []
-  const summary = summarizeSources(list)
+  const summary = summarizeSources(list, titles)
   const { counts } = summary
   if (list.length === 1) return summary.labels[0] || 'Source'
   if (counts.file > 1 && counts.file === list.length) return `${counts.file} files`
@@ -309,8 +349,8 @@ export function taskSourceTitle(sources) {
   return summary.text
 }
 
-export function taskSourceDetail(sources) {
-  const summary = summarizeSources(sources)
+export function taskSourceDetail(sources, titles) {
+  const summary = summarizeSources(sources, titles)
   return summary.labels.join(' · ')
 }
 
@@ -322,6 +362,57 @@ export function destinationLabel(entry) {
     return 'Same folder as the source'
   }
   return 'Not set'
+}
+
+function dirname(path) {
+  const text = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const index = text.lastIndexOf('/')
+  if (index < 0) return ''
+  if (index === 0) return '/'
+  return text.slice(0, index)
+}
+
+function cleanFolderPath(path) {
+  const text = String(path || '').trim().replace(/\\/g, '/')
+  if (!text) return ''
+  return text === '/' ? '/' : text.replace(/\/+$/, '')
+}
+
+/** Resolve the default local destination path shown as secondary text. */
+export function resolvedDestinationLabel(entry) {
+  if (!entry) return ''
+  if (typeof entry.destination === 'string' && entry.destination.trim()) return entry.destination.trim()
+  const sources = Array.isArray(entry.sources) ? entry.sources : []
+  if (!sources.length || !sources.every(source => source.kind === 'file' || source.kind === 'folder')) {
+    return ''
+  }
+  const folders = []
+  for (const source of sources) {
+    const folder = source.kind === 'folder' ? cleanFolderPath(source.path) : dirname(source.path)
+    if (folder && !folders.includes(folder)) folders.push(folder)
+  }
+  return folders.join(' · ')
+}
+
+export function nextTabId(currentId, ids, key) {
+  const list = Array.isArray(ids) ? ids : []
+  if (!list.length) return currentId
+  const index = Math.max(0, list.indexOf(currentId))
+  if (key === 'ArrowRight') return list[(index + 1) % list.length]
+  if (key === 'ArrowLeft') return list[(index - 1 + list.length) % list.length]
+  if (key === 'Home') return list[0]
+  if (key === 'End') return list[list.length - 1]
+  return currentId
+}
+
+/**
+ * Return the wrapped focus index for a Tab key press, or -1 to let the browser
+ * advance focus normally between two focusable elements.
+ */
+export function tabTrapTarget(index, count, shiftKey) {
+  if (!count) return -1
+  if (shiftKey) return index <= 0 ? count - 1 : -1
+  return index < 0 || index >= count - 1 ? 0 : -1
 }
 
 export function allowedOperationsFor(hasWorkdoc) {
@@ -406,7 +497,7 @@ export function buildBatchEntry(input) {
     }
   } else if (operation === 'analyze') {
     if ((hasWorkdoc || hasWeb) && !destination) {
-      throw new ValidationError('Web, YouTube, and paste analysis jobs need a destination folder')
+      throw new ValidationError('Web, YouTube, and working text analysis jobs need a destination folder')
     }
   } else if (operation === 'research') {
     instructions = String(value.instructions || '').trim()
@@ -827,7 +918,7 @@ export function runProgress(run) {
   }
 }
 
-export function groupRunItemsByTask(run, entries = []) {
+export function groupRunItemsByTask(run, entries = [], titles) {
   const byId = new Map((entries || []).map(entry => [entry.id, entry]))
   const groups = []
   const seen = new Map()
@@ -835,7 +926,7 @@ export function groupRunItemsByTask(run, entries = []) {
     const key = item.entry_id || item.id
     if (!seen.has(key)) {
       const entry = byId.get(item.entry_id) || null
-      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources) : (item.source_display || 'Source'), items: [] }
+      const group = { entryId: item.entry_id || '', entry, operation: item.operation, title: entry ? taskSourceTitle(entry.sources, titles) : (item.source_display || 'Source'), items: [] }
       seen.set(key, group)
       groups.push(group)
     }
@@ -869,10 +960,7 @@ export function activityBadgeLabel(activeRun, lastRun, quickJobs = []) {
 
 export function outputLabel(output) {
   const text = String(output || '')
-  if (text.startsWith('workdoc:')) {
-    const [, docId = '', rev = ''] = text.split(':')
-    return `Working document ${docId}${rev ? ` @ ${rev}` : ''}`
-  }
+  if (text.startsWith('workdoc:')) return 'Working text revision'
   return text
 }
 

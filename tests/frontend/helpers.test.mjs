@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  FOCUSABLE_SELECTOR,
   ValidationError,
   activityBadgeLabel,
   buildBatchEntry,
@@ -20,18 +21,23 @@ import {
   isEligibleSourceFile,
   joinFolderPath,
   mergeLogEntries,
+  nextTabId,
   operationLabel,
+  outputLabel,
   parseApiError,
   parseUrlList,
   parseWordTarget,
   parseYouTubeList,
   quickStatusLabel,
+  resolvedDestinationLabel,
   runProgress,
   sourceLabel,
   summarizeSources,
+  tabTrapTarget,
   taskSourceDetail,
   taskSourceTitle,
-  taskStatusFromRun
+  taskStatusFromRun,
+  workdocTitles
 } from '../../desktop/src/helpers.js'
 
 test('eligible source files exclude generated outputs and non-source extensions', () => {
@@ -427,6 +433,34 @@ test('source summary naming and destination labels use plain language', () => {
   assert.equal(destinationLabel({ sources: [{ kind: 'file', path: '/tmp/a.md' }], destination: '/tmp/out' }), '/tmp/out')
 })
 
+test('working text sources resolve titles and never expose internal doc ids', () => {
+  const titles = workdocTitles([
+    { id: 'wd_1', title: 'Draft' },
+    { id: 'wd_2', title: '' }
+  ])
+  assert.deepEqual(titles, { wd_1: 'Draft', wd_2: '' })
+  assert.deepEqual(workdocTitles(new Map([['wd_1', 'Draft']])), { wd_1: 'Draft' })
+  assert.deepEqual(workdocTitles({ wd_1: { title: 'Draft' } }), { wd_1: 'Draft' })
+
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, titles), 'Text: Draft')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1', title: 'Notes' }, titles), 'Text: Notes')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_missing' }, titles), 'Text: Working text')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }), 'Text: Working text')
+  assert.equal(sourceLabel({ kind: 'workdoc', doc_id: 'wd_1' }, new Map([['wd_1', 'Mapped']])), 'Text: Mapped')
+  assert.equal(summarizeSources([{ kind: 'workdoc', doc_id: 'wd_1' }], titles).labels[0], 'Text: Draft')
+  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
+  assert.equal(taskSourceDetail([{ kind: 'workdoc', doc_id: 'wd_1' }], titles), 'Text: Draft')
+  assert.equal(taskSourceTitle([{ kind: 'workdoc', doc_id: 'wd_deleted' }], titles), 'Text: Working text')
+  assert.ok(!sourceLabel({ kind: 'workdoc', doc_id: 'wd_secret' }, titles).includes('wd_secret'))
+
+  const groups = groupRunItemsByTask(
+    { items: [{ id: 'i1', entry_id: 'e1', operation: 'summarize', status: 'ok' }] },
+    [{ id: 'e1', operation: 'summarize', sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }],
+    titles
+  )
+  assert.equal(groups[0].title, 'Text: Draft')
+})
+
 test('task drafts and bulk payloads validate through the shared entry builder', () => {
   const entries = [
     {
@@ -480,4 +514,108 @@ test('task drafts and bulk payloads validate through the shared entry builder', 
   assert.throws(() => buildOperationPatch(workdocEntry, 'translate'), ValidationError)
   // Working text summarize without a destination is not valid for bulk apply.
   assert.deepEqual(bulkOperationOptions([workdocEntry]), ['suggest'])
+})
+
+test('terminology uses plain working text wording', () => {
+  assert.throws(
+    () => buildBatchEntry({ urlText: 'https://example.com/page', operation: 'analyze' }),
+    /Web, YouTube, and working text analysis jobs need a destination folder/
+  )
+  assert.throws(
+    () => buildBatchEntry({ sources: [{ kind: 'workdoc' }], operation: 'suggest' }),
+    /Working text source needs a doc_id/
+  )
+  assert.equal(outputLabel('workdoc:wd_123:rv_9'), 'Working text revision')
+  assert.equal(outputLabel('workdoc:wd_123'), 'Working text revision')
+  assert.equal(outputLabel('/tmp/out/report.md'), '/tmp/out/report.md')
+})
+
+test('resolved destination label resolves default local destinations', () => {
+  assert.equal(resolvedDestinationLabel(null), '')
+  assert.equal(resolvedDestinationLabel({}), '')
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [{ kind: 'file', path: '/tmp/docs/a.md' }],
+      destination: '/tmp/out'
+    }),
+    '/tmp/out'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'file', path: '/tmp/docs/a.md' }] }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'file', path: '/tmp/docs/b.md' }
+      ]
+    }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/a/x.md' },
+        { kind: 'file', path: '/tmp/b/y.md' }
+      ]
+    }),
+    '/tmp/a · /tmp/b'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'folder', path: '/tmp/docs/' }] }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'folder', path: '/tmp/docs' }
+      ]
+    }),
+    '/tmp/docs'
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'url', url: 'https://example.com' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'youtube', ref: 'dQw4w9WgXcQ' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({ sources: [{ kind: 'workdoc', doc_id: 'wd_1' }] }),
+    ''
+  )
+  assert.equal(
+    resolvedDestinationLabel({
+      sources: [
+        { kind: 'file', path: '/tmp/docs/a.md' },
+        { kind: 'url', url: 'https://example.com' }
+      ]
+    }),
+    ''
+  )
+})
+
+test('tab helpers cycle, wrap and trap keyboard focus', () => {
+  const views = ['workbench', 'editor']
+  assert.equal(nextTabId('workbench', views, 'ArrowRight'), 'editor')
+  assert.equal(nextTabId('editor', views, 'ArrowRight'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'ArrowLeft'), 'editor')
+  assert.equal(nextTabId('editor', views, 'ArrowLeft'), 'workbench')
+  assert.equal(nextTabId('editor', views, 'Home'), 'workbench')
+  assert.equal(nextTabId('workbench', views, 'End'), 'editor')
+  assert.equal(nextTabId('editor', views, 'Enter'), 'editor')
+
+  assert.equal(tabTrapTarget(0, 3, true), 2)
+  assert.equal(tabTrapTarget(2, 3, false), 0)
+  assert.equal(tabTrapTarget(1, 3, false), -1)
+  assert.equal(tabTrapTarget(1, 3, true), -1)
+  assert.equal(tabTrapTarget(-1, 3, false), 0)
+  assert.equal(tabTrapTarget(-1, 3, true), 2)
+  assert.equal(tabTrapTarget(0, 0, false), -1)
+  assert.match(FOCUSABLE_SELECTOR, /summary/)
+  assert.match(FOCUSABLE_SELECTOR, /\[href\]/)
+  assert.match(FOCUSABLE_SELECTOR, /\[tabindex\]/)
 })

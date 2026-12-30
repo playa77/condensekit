@@ -172,6 +172,7 @@ SECRET_ENV_NAMES = (*PROVIDER_SECRET_ENVS.values(), EXA_SECRET_ENV)
 def _without_secrets(data: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(data)
     out.pop("exa_api_key", None)
+    out.pop("api_key", None)
     providers = out.get("providers")
     if isinstance(providers, dict):
         for profile in providers.values():
@@ -273,6 +274,18 @@ class ConfigStore:
             data["exa_api_key"] = exa
         return data
 
+    def _retire_legacy_file(self, raw: Any) -> None:
+        path = self.legacy_path
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            try:
+                _scrub_legacy_file(path, raw)
+            except OSError as exc:
+                raise ConfigError(f"Cannot remove secrets from legacy configuration at {path}: {exc}") from exc
+
     def _migrate_legacy(self) -> dict[str, Any] | None:
         path = self.legacy_path
         if not path.is_file():
@@ -282,22 +295,16 @@ class ConfigStore:
         except (OSError, ValueError) as exc:
             raise ConfigError(f"Cannot read configuration at {path}: {exc}") from exc
         data = migrate_config(raw)
-        self._write_settings(data)
+        # Write secrets before settings so a failed secret write leaves both
+        # plugin settings unset and the legacy file intact for a clean retry.
         for provider_id, env_name in PROVIDER_SECRET_ENVS.items():
             value = data["providers"][provider_id].get("api_key", "")
             if value:
                 self._write_secret(env_name, value)
         if data.get("exa_api_key"):
             self._write_secret(EXA_SECRET_ENV, data["exa_api_key"])
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            try:
-                _scrub_legacy_file(path, raw)
-            except OSError as exc:
-                raise ConfigError(f"Cannot remove secrets from legacy configuration at {path}: {exc}") from exc
+        self._write_settings(data)
+        self._retire_legacy_file(raw)
         self._register_secrets(data)
         return data
 
@@ -312,6 +319,13 @@ class ConfigStore:
                 self._write_settings(data)
                 self._register_secrets(data)
                 return copy.deepcopy(data)
+            if self.legacy_path.is_file():
+                leftover: Any = {}
+                try:
+                    leftover = json.loads(self.legacy_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    leftover = {}
+                self._retire_legacy_file(leftover)
             data = migrate_config(self._merge_secrets(raw))
             self._register_secrets(data)
             return copy.deepcopy(data)

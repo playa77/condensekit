@@ -10,6 +10,7 @@ import {
   draftFromEntry,
   errorMessage,
   operationLabel,
+  resolvedDestinationLabel,
   sourceKey,
   sourceLabel
 } from '../helpers.js'
@@ -18,6 +19,7 @@ import { OperationFields } from './OperationFields.jsx'
 export function TaskInspector({
   selectedEntries,
   entry,
+  titles,
   onApply,
   onRemove,
   onRemoveSelected,
@@ -64,7 +66,7 @@ export function TaskInspector({
     return (
       <aside className="ck-section ck-inspector" aria-labelledby="ck-inspector-title">
         <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
-        <div className="ck-empty">Select a task to edit its settings, or choose Add to create one.</div>
+        <div className="ck-empty">Select a task to edit its settings, or use an Add button to create one.</div>
       </aside>
     )
   }
@@ -169,6 +171,9 @@ export function TaskInspector({
   const hasWorkdoc = draft.sources.some(source => source.kind === 'workdoc')
   const allowedOps = allowedOperationsFor(hasWorkdoc)
   const localOnly = draft.sources.length > 0 && draft.sources.every(source => source.kind === 'file' || source.kind === 'folder')
+  const destinationEntry = { ...entry, ...draft }
+  const destinationText = destinationLabel(destinationEntry)
+  const resolvedDestination = resolvedDestinationLabel(destinationEntry)
 
   function update(patch) {
     setDraft(prev => ({ ...prev, ...patch }))
@@ -191,8 +196,13 @@ export function TaskInspector({
 
   async function chooseDestination() {
     setError('')
-    const folder = await onPickFolder()
-    if (folder) update({ destination: folder.path })
+    try {
+      const folder = await onPickFolder()
+      if (!folder) return
+      update({ destination: folder.path })
+    } catch (err) {
+      setError(errorMessage(err) || 'Could not choose folder.')
+    }
   }
 
   async function apply() {
@@ -230,13 +240,13 @@ export function TaskInspector({
         <div className="ck-source-list">
           {draft.sources.map(source => (
             <div key={sourceKey(source)} className="ck-source-row">
-              <span className="ck-source-text" title={source.path || source.url || source.ref || source.doc_id}>
-                {sourceLabel(source)}
+              <span className="ck-source-text" title={source.path || source.url || source.ref || sourceLabel(source, titles)}>
+                {sourceLabel(source, titles)}
               </span>
               <button
                 type="button"
                 className="ck-x"
-                aria-label={`Remove source ${sourceLabel(source)}`}
+                aria-label={`Remove source ${sourceLabel(source, titles)}`}
                 disabled={draft.sources.length <= 1}
                 onClick={() => update({ sources: draft.sources.filter(item => sourceKey(item) !== sourceKey(source)) })}
               >
@@ -279,8 +289,11 @@ export function TaskInspector({
           ) : null}
         </div>
         <span className="ck-mono ck-muted" aria-live="polite">
-          {destinationLabel({ ...entry, ...draft })}
+          {destinationText}
         </span>
+        {resolvedDestination && resolvedDestination !== destinationText ? (
+          <span className="ck-mono ck-muted">{resolvedDestination}</span>
+        ) : null}
         <span className="ck-field-hint">
           Required for web/YouTube captures, research, and working text files. Local files without a folder write beside the source.
         </span>

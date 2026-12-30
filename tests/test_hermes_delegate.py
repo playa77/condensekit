@@ -5,9 +5,11 @@ import time
 from pathlib import Path
 
 from condensekit_plugin.hermes_delegate import (
+    APPROVAL_BYPASS_ENV,
     build_analysis_prompt,
     build_research_prompt,
     extract_report_summary,
+    minimal_profile_env,
     research_slug,
     run_hermes,
 )
@@ -199,3 +201,30 @@ time.sleep(60)
     else:  # pragma: no cover - only fails if process-group kill is broken
         os.kill(grandchild, 9)
         raise AssertionError("grandchild survived process-group cancellation")
+
+
+def test_minimal_profile_env_keeps_runtime_allowlist_and_serving_home(monkeypatch):
+    monkeypatch.setenv("PATH", "/custom/bin")
+    monkeypatch.setenv("HOME", "/custom/home")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setenv("HERMES_HOME", "/ambient/home")
+    monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    monkeypatch.setenv("HERMES_ACP_AUTO_APPROVE", "1")
+    monkeypatch.setenv("UNRELATED_SECRET_TOKEN", "must-not-leak")
+    env = minimal_profile_env("/profiles/work")
+    assert env["PATH"] == "/custom/bin"
+    assert env["HOME"] == "/custom/home"
+    assert env["LANG"] == "C.UTF-8"
+    assert env["HERMES_HOME"] == "/profiles/work"
+    assert "HERMES_YOLO_MODE" not in env
+    assert "HERMES_ACP_AUTO_APPROVE" not in env
+    assert "UNRELATED_SECRET_TOKEN" not in env
+    assert "HERMES_ACP_AUTO_APPROVE" in APPROVAL_BYPASS_ENV
+
+
+def test_minimal_profile_env_none_does_not_inherit_ambient_hermes_home(monkeypatch):
+    monkeypatch.setenv("PATH", "/custom/bin")
+    monkeypatch.setenv("HERMES_HOME", "/ambient/home")
+    env = minimal_profile_env(None)
+    assert env["PATH"] == "/custom/bin"
+    assert "HERMES_HOME" not in env

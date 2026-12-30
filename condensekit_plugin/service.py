@@ -14,7 +14,7 @@ from .batch_store import BatchStore
 from .config import DEFAULTS, ConfigStore, validate_config
 from .errors import BusyError, CondenseError, ConfigError, ValidationError
 from .extraction import extract_file
-from .hermes_delegate import fallback_child_env
+from .hermes_delegate import APPROVAL_BYPASS_ENV, fallback_child_env, minimal_profile_env
 from .llm import ProviderSettings
 from .logging_setup import configure_logging, current_seq, recent_logs
 from .paths import config_path, data_dir, ensure_private_dir
@@ -91,9 +91,19 @@ class Service:
             try:
                 env = process_env(())
                 if isinstance(env, dict):
-                    return {str(k): str(v) for k, v in env.items()}
+                    clean = {str(k): str(v) for k, v in env.items()}
+                    for name in APPROVAL_BYPASS_ENV:
+                        clean.pop(name, None)
+                    return clean
+                _logger.warning("Hermes process_env did not return an environment mapping")
             except Exception as exc:
-                _logger.warning("Could not build Hermes child environment: %s", exc)
+                _logger.warning("Could not build Hermes child environment via process_env: %s", exc)
+        profile_home = getattr(self.services, "profile_home", None)
+        if profile_home is not None:
+            try:
+                return minimal_profile_env(profile_home)
+            except Exception as exc:
+                _logger.warning("Could not build Hermes child environment from profile_home: %s", exc)
         return fallback_child_env()
 
     def provider_settings(self, config: dict) -> ProviderSettings | None:
@@ -174,7 +184,7 @@ class Service:
         # A terminal run may still be waiting for its worker's final cleanup. It is
         # no longer allowed to mutate the batch or consume shared outputs.
         if active is not None and active.get("status") == "running":
-            raise BusyError("A batch is running; finish or cancel it before editing the batch")
+            raise BusyError("A run is already in progress. Wait for it or cancel it before starting another.")
 
     def start_batch(self) -> dict:
         self._require_config()
@@ -184,7 +194,7 @@ class Service:
         snapshot = self.batch_store.snapshot()
         entries = snapshot["entries"]
         if not entries:
-            raise ValidationError("The batch is empty")
+            raise ValidationError("There are no tasks to run")
         needs_model = False
         for entry in entries:
             op = entry["operation"]
@@ -194,7 +204,7 @@ class Service:
                 needs_model = True
         provider = self.provider_settings(config)
         if needs_model and provider is None:
-            raise ValidationError("Configure an API key for the active provider before this batch")
+            raise ValidationError("Configure an API key for the active provider before this run")
         runtime = copy.deepcopy(config)
         destination = str(next((e.get("destination") for e in entries if e.get("destination")), ""))
         if destination and not Path(destination).is_dir():
@@ -209,13 +219,13 @@ class Service:
     def cancel_batch(self, run_id: str) -> dict:
         run = self.runner.cancel(run_id)
         if run is None:
-            raise CondenseError("Unknown batch run")
+            raise CondenseError("Unknown run")
         return run
 
     def add_entries(self, body: dict) -> dict:
         items = body.get("entries") if "entries" in body else [body.get("entry", body)]
         if not isinstance(items, list) or not items:
-            raise ValidationError("No batch entries supplied")
+            raise ValidationError("No tasks supplied")
         added = []
         for entry in items:
             clean, batch = self.batch_store.add(entry)
@@ -226,7 +236,7 @@ class Service:
         self.assert_idle()
         run = self.runner.run(run_id)
         if run is None:
-            raise CondenseError("Unknown batch run")
+            raise CondenseError("Unknown run")
         failed = [i for i in run["items"] if i["status"] == "error"]
         if not failed:
             raise ValidationError("This run has no failed items")
@@ -261,7 +271,7 @@ class Service:
 
     def create_workdoc(self, body: dict) -> dict:
         if not isinstance(body, dict):
-            raise ValidationError("Working document body must be an object")
+            raise ValidationError("Text body must be an object")
         title = str(body.get("title", "Untitled"))
         if body.get("source_path"):
             path = Path(str(body["source_path"]))
@@ -270,7 +280,7 @@ class Service:
             return self.work_store.create(text, title=title, source_kind=kind, source_path=str(path))
         pasted = body.get("text")
         if not isinstance(pasted, str):
-            raise ValidationError("Provide pasted text or a source_path")
+            raise ValidationError("Provide text or a source_path")
         return self.work_store.create(pasted, title=title, source_kind="paste")
 
     def bootstrap(self) -> dict:

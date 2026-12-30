@@ -13,9 +13,13 @@ import {
   buildBulkDestinationPatches,
   errorMessage,
   mergeLogEntries,
+  nextTabId,
   quickStatusLabel,
-  runProgress
+  runProgress,
+  workdocTitles
 } from './helpers.js'
+
+const VIEW_TABS = ['workbench', 'editor']
 
 export function Workbench({ ctx }) {
   const viewport = useValue(host.state.viewport)
@@ -42,6 +46,10 @@ export function Workbench({ ctx }) {
   const logCursorRef = useRef(0)
   const logLinesRef = useRef([])
   const lastLogSeqRef = useRef(-1)
+
+  const handleNewTextConsumed = useCallback(() => {
+    setEditorOpenNewSignal(0)
+  }, [])
 
   const fetchLogs = useCallback(async () => {
     if (logsBusyRef.current) return
@@ -145,6 +153,7 @@ export function Workbench({ ctx }) {
   }, [ctx, pollMs, refreshBootstrap])
 
   const entries = useMemo(() => boot?.batch?.entries || [], [boot?.batch?.entries])
+  const docTitles = useMemo(() => workdocTitles(workdocs), [workdocs])
 
   useEffect(() => {
     const ids = new Set(entries.map(entry => entry.id))
@@ -156,28 +165,37 @@ export function Workbench({ ctx }) {
 
   const persistSetting = useCallback(
     patch => {
-      void api.saveSettings(patch).catch(() => {
-        // Selection persistence is best-effort; a later Settings save will not reset it.
-      })
+      void api
+        .saveSettings(patch)
+        .then(saved => {
+          if (!saved || typeof saved !== 'object') return
+          setBoot(prev => (prev ? { ...prev, settings: saved } : prev))
+        })
+        .catch(() => {
+          // Selection persistence is best-effort; a later Settings save will not reset it.
+        })
     },
     [api]
   )
 
   async function requestFolder() {
     setActionError('')
+    let result
     try {
-      const result = await ctx.files.requestFolder()
-      if (!result || !result.ok) {
-        setActionError(result?.message || result?.error || 'Could not choose folder')
-        return null
-      }
-      if (!result.folder) return null
-      persistSetting({ last_folder: result.folder.path })
-      return result.folder
+      result = await ctx.files.requestFolder()
     } catch (err) {
-      setActionError(errorMessage(err) || 'Could not choose folder')
-      return null
+      const message = errorMessage(err) || 'Could not choose folder'
+      setActionError(message)
+      throw new Error(message)
     }
+    if (!result || !result.ok) {
+      const message = result?.message || result?.error || 'Could not choose folder'
+      setActionError(message)
+      throw new Error(message)
+    }
+    if (!result.folder) return null
+    persistSetting({ last_folder: result.folder.path })
+    return result.folder
   }
 
   function updateBatch(batch) {
@@ -429,6 +447,15 @@ export function Workbench({ ctx }) {
     setEditorOpenNewSignal(value => value + 1)
   }
 
+  function handleViewTabKey(event, current) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const next = nextTabId(current, VIEW_TABS, event.key)
+    setView(next)
+    const el = document.getElementById(`ck-view-tab-${next}`)
+    if (el) el.focus()
+  }
+
   const settings = boot?.settings || null
   const providers = settings?.providers || {}
   const activeProviderId = settings?.active_provider || 'openrouter'
@@ -450,7 +477,7 @@ export function Workbench({ ctx }) {
     stateText = 'Configuration error'
     stateTone = 'error'
   } else if (runRunning) {
-    stateText = `Working · ${progress.processed}/${progress.total}`
+    stateText = `Working · ${progress.processed} of ${progress.total}`
     stateTone = 'accent'
   } else if (quickActive || bootQuickActive) {
     stateText = `Working · ${quickStatusLabel(activeQuickJob) || 'Quick operation'}`
@@ -464,6 +491,7 @@ export function Workbench({ ctx }) {
   }
   const selectedEntries = entries.filter(entry => selectedIds.has(entry.id))
   const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null
+  const inspectorKey = selectedEntries.map(entry => entry.id).join('|') || 'empty'
   const narrow = Boolean(viewport && (viewport.narrow || (typeof viewport.width === 'number' && viewport.width < 760)))
 
   return (
@@ -476,22 +504,30 @@ export function Workbench({ ctx }) {
           </div>
           <div className="ck-view-tabs" role="tablist" aria-label="Condense views">
             <button
+              id="ck-view-tab-workbench"
               type="button"
               role="tab"
               aria-selected={view === 'workbench' ? 'true' : 'false'}
+              aria-controls="ck-view-panel-workbench"
+              tabIndex={view === 'workbench' ? 0 : -1}
               className="ck-tab"
               data-active={view === 'workbench' ? 'true' : 'false'}
               onClick={() => setView('workbench')}
+              onKeyDown={event => handleViewTabKey(event, 'workbench')}
             >
               Workbench
             </button>
             <button
+              id="ck-view-tab-editor"
               type="button"
               role="tab"
               aria-selected={view === 'editor' ? 'true' : 'false'}
+              aria-controls="ck-view-panel-editor"
+              tabIndex={view === 'editor' ? 0 : -1}
               className="ck-tab"
               data-active={view === 'editor' ? 'true' : 'false'}
               onClick={() => setView('editor')}
+              onKeyDown={event => handleViewTabKey(event, 'editor')}
             >
               Editor
             </button>
@@ -573,7 +609,13 @@ export function Workbench({ ctx }) {
             </div>
           ) : null}
 
-          {view === 'editor' ? (
+          <div
+            id="ck-view-panel-editor"
+            className={`ck-view-panel${view === 'editor' ? '' : ' ck-hidden'}`}
+            role="tabpanel"
+            aria-labelledby="ck-view-tab-editor"
+            hidden={view !== 'editor'}
+          >
             <EditorView
               ctx={ctx}
               api={api}
@@ -585,53 +627,62 @@ export function Workbench({ ctx }) {
               onPickFolder={requestFolder}
               lastFolder={settings?.last_folder || ''}
               openNewSignal={editorOpenNewSignal}
+              onNewTextConsumed={handleNewTextConsumed}
             />
-          ) : (
-            <>
-              <div className="ck-add-toolbar" role="toolbar" aria-label="Add to tasks">
-                <button type="button" className="ck-btn" onClick={() => setActiveDialog('files')}>Add files…</button>
-                <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
-                <button type="button" className="ck-btn" onClick={() => setActiveDialog('web')}>Add web page…</button>
-                <button type="button" className="ck-btn" onClick={() => setActiveDialog('youtube')}>Add YouTube…</button>
-                <button type="button" className="ck-btn" onClick={openWriteText}>Write text</button>
-              </div>
-              <div className="ck-workbench-grid">
-                <TaskList
-                  entries={entries}
-                  selectedIds={selectedIds}
-                  activeRun={activeRun}
-                  lastRun={lastRun}
-                  runRunning={runRunning}
-                  runBusy={runBusy}
-                  onToggleSelect={toggleSelect}
-                  onSelectAll={selectAll}
-                  onSelectTask={selectTask}
-                  onMove={(id, direction) => void moveEntry(id, direction)}
-                  onReorder={(sourceId, targetId) => void reorderByDrop(sourceId, targetId)}
-                  onRemove={id => void removeEntry(id)}
-                  onRemoveSelected={() => void removeSelected()}
-                  onBulkDestination={() => void bulkSetDestinationPrompt()}
-                  onRun={() => void runBatch()}
-                  onCancelRun={() => void cancelRun()}
-                  onRetryFailed={id => void retryFailed(id)}
-                  onRevealPath={path => void revealPath(path)}
-                  onOpenActivity={() => setActivityOpen(true)}
-                  onAddAction={setActiveDialog}
-                  onWriteText={openWriteText}
-                />
-                <TaskInspector
-                  selectedEntries={selectedEntries}
-                  entry={singleEntry}
-                  onApply={applyEntryPatch}
-                  onRemove={id => void removeEntry(id)}
-                  onRemoveSelected={() => void removeSelected()}
-                  onBulkOperation={applyBulkOperation}
-                  onBulkDestination={bulkSetDestination}
-                  onPickFolder={requestFolder}
-                />
-              </div>
-            </>
-          )}
+          </div>
+          <div
+            id="ck-view-panel-workbench"
+            className={`ck-view-panel${view === 'workbench' ? '' : ' ck-hidden'}`}
+            role="tabpanel"
+            aria-labelledby="ck-view-tab-workbench"
+            hidden={view !== 'workbench'}
+          >
+            <div className="ck-add-toolbar" role="toolbar" aria-label="Add to tasks">
+              <button type="button" className="ck-btn" onClick={() => setActiveDialog('files')}>Add files…</button>
+              <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
+              <button type="button" className="ck-btn" onClick={() => setActiveDialog('web')}>Add web page…</button>
+              <button type="button" className="ck-btn" onClick={() => setActiveDialog('youtube')}>Add YouTube…</button>
+              <button type="button" className="ck-btn" onClick={openWriteText}>Write text</button>
+            </div>
+            <div className="ck-workbench-grid">
+              <TaskList
+                entries={entries}
+                selectedIds={selectedIds}
+                titles={docTitles}
+                activeRun={activeRun}
+                lastRun={lastRun}
+                runRunning={runRunning}
+                runBusy={runBusy}
+                onToggleSelect={toggleSelect}
+                onSelectAll={selectAll}
+                onSelectTask={selectTask}
+                onMove={(id, direction) => void moveEntry(id, direction)}
+                onReorder={(sourceId, targetId) => void reorderByDrop(sourceId, targetId)}
+                onRemove={id => void removeEntry(id)}
+                onRemoveSelected={() => void removeSelected()}
+                onBulkDestination={() => void bulkSetDestinationPrompt()}
+                onRun={() => void runBatch()}
+                onCancelRun={() => void cancelRun()}
+                onRetryFailed={id => void retryFailed(id)}
+                onRevealPath={path => void revealPath(path)}
+                onOpenActivity={() => setActivityOpen(true)}
+                onAddAction={setActiveDialog}
+                onWriteText={openWriteText}
+              />
+              <TaskInspector
+                key={inspectorKey}
+                selectedEntries={selectedEntries}
+                entry={singleEntry}
+                titles={docTitles}
+                onApply={applyEntryPatch}
+                onRemove={id => void removeEntry(id)}
+                onRemoveSelected={() => void removeSelected()}
+                onBulkOperation={applyBulkOperation}
+                onBulkDestination={bulkSetDestination}
+                onPickFolder={requestFolder}
+              />
+            </div>
+          </div>
         </>
       )}
 
@@ -684,6 +735,7 @@ export function Workbench({ ctx }) {
         lastRun={lastRun}
         recentRuns={boot?.recent_runs || []}
         entries={entries}
+        titles={docTitles}
         quickJobs={quickJobs}
         logs={logs}
         onClearLogs={clearLogs}

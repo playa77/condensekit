@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from condensekit_plugin.api import build_router
-from condensekit_plugin.hermes_delegate import APPROVAL_BYPASS_ENV
+from condensekit_plugin.hermes_delegate import minimal_profile_env
 
 API = "/api/plugins/condensekit"
 
@@ -53,7 +53,13 @@ class FakeEvents:
 
 
 class FakeServices:
-    def __init__(self, *, profile: str = "default", home: str = "/tmp/condensekit-test-profile") -> None:
+    def __init__(
+        self,
+        *,
+        profile: str = "default",
+        home: str = "/tmp/condensekit-test-profile",
+        process_env_enabled: bool = True,
+    ) -> None:
         self.settings = FakeSettings()
         self.secrets = FakeSecrets()
         self.events = FakeEvents()
@@ -61,12 +67,17 @@ class FakeServices:
         self.profile_home = Path(home)
         self.data_dir = Path(home) / "plugin-data" / "condensekit"
         self.process_env_calls: list[tuple[str, ...]] = []
+        if not process_env_enabled:
+            self.process_env = None  # type: ignore[method-assign, assignment]
 
     def process_env(self, keep: tuple[str, ...] = ()) -> dict[str, str]:
         self.process_env_calls.append(tuple(keep))
-        env = dict(os.environ)
-        for name in APPROVAL_BYPASS_ENV:
-            env.pop(name, None)
+        env = minimal_profile_env(self.profile_home)
+        for name in keep:
+            if name in os.environ:
+                env[name] = os.environ[name]
+        if "HERMES_HOME" in keep:
+            env["HERMES_HOME"] = str(self.profile_home)
         return env
 
 

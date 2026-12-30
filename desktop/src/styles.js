@@ -177,7 +177,7 @@ textarea.ck-input{resize:vertical}
 .ck-proposed .ck-textarea-code{min-height:130px}
 .ck-history .ck-textarea-code{min-height:120px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
-.ck-hidden{display:none}
+.ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
   display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
   background:var(--ui-bg-chrome,var(--ui-bg-editor))}

@@ -18,13 +18,13 @@ import {
 
 const ACTIVITY_TABS = ['current', 'history', 'log']
 
-function RunItem({ item, onRevealPath }) {
+function RunItem({ item, titles, onRevealPath }) {
   return (
     <article className="ck-run-item">
       <div className="ck-run-item-head">
         <div className="ck-stack-grow">
           <div className="ck-run-item-title">
-            {item.source_display || item.source?.path || item.source?.url || item.source?.doc_id || 'Source'}
+            {item.source_display || item.source?.path || item.source?.url || (item.source?.doc_id ? workdocTitle(titles, item.source.doc_id) : 'Source')}
           </div>
           <div className="ck-run-meta">
             <span>{operationLabel(item.operation)}</span>
@@ -122,7 +122,7 @@ function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) 
             </summary>
             <div className="ck-run-items">
               {group.items.map(item => (
-                <RunItem key={item.id} item={item} onRevealPath={onRevealPath} />
+                <RunItem key={item.id} item={item} titles={titles} onRevealPath={onRevealPath} />
               ))}
             </div>
           </details>

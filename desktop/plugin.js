@@ -1310,11 +1310,11 @@ import { useCallback as useCallback2, useEffect as useEffect7, useMemo as useMem
 import { useEffect as useEffect3, useState as useState2 } from "react";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 var ACTIVITY_TABS = ["current", "history", "log"];
-function RunItem({ item, onRevealPath }) {
+function RunItem({ item, titles, onRevealPath }) {
   return /* @__PURE__ */ jsxs2("article", { className: "ck-run-item", children: [
     /* @__PURE__ */ jsxs2("div", { className: "ck-run-item-head", children: [
       /* @__PURE__ */ jsxs2("div", { className: "ck-stack-grow", children: [
-        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || item.source?.doc_id || "Source" }),
+        /* @__PURE__ */ jsx2("div", { className: "ck-run-item-title", children: item.source_display || item.source?.path || item.source?.url || (item.source?.doc_id ? workdocTitle(titles, item.source.doc_id) : "Source") }),
         /* @__PURE__ */ jsxs2("div", { className: "ck-run-meta", children: [
           /* @__PURE__ */ jsx2("span", { children: operationLabel(item.operation) }),
           /* @__PURE__ */ jsxs2("span", { children: [
@@ -1407,7 +1407,7 @@ function RunDetails({ run, entries, titles, onRevealPath, defaultOpen = true }) 
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, onRevealPath }, item.id)) })
+      /* @__PURE__ */ jsx2("div", { className: "ck-run-items", children: group.items.map((item) => /* @__PURE__ */ jsx2(RunItem, { item, titles, onRevealPath }, item.id)) })
     ] }, group.entryId || group.title);
   }) });
 }
@@ -4662,7 +4662,7 @@ textarea.ck-input{resize:vertical}
 .ck-proposed .ck-textarea-code{min-height:130px}
 .ck-history .ck-textarea-code{min-height:120px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
-.ck-hidden{display:none}
+.ck-hidden{display:none !important}
 .ck-modal-backdrop,.ck-drawer-backdrop{position:fixed;inset:0;z-index:var(--z-modal,130);
   display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
   background:var(--ui-bg-chrome,var(--ui-bg-editor))}

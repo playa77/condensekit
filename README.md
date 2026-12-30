@@ -4,7 +4,7 @@ CondenseKit is a private, local-first document workbench for [Hermes Desktop](ht
 
 The workbench is a native workspace tab and settings page. The Python backend runs inside the Hermes gateway. CondenseKit adds no server, account, telemetry, cloud storage or database.
 
-> **Current status:** `v1.0.0-rc.6` release candidate. The executable and script support Ubuntu, Debian and compatible derivatives on Linux x86_64 with a local Hermes backend.
+> **Current status:** `v1.0.0-rc.7` release candidate. The executable and script support Ubuntu, Debian and compatible derivatives on Linux x86_64 with a local Hermes backend.
 
 ---
 
@@ -13,7 +13,7 @@ The workbench is a native workspace tab and settings page. The Python backend ru
 On Ubuntu or Debian (x86_64), run this in a terminal:
 
 ```bash
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.6/install.sh -o condensekit-install.sh
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.7/install.sh -o condensekit-install.sh
 bash condensekit-install.sh
 ```
 
@@ -31,7 +31,7 @@ The script:
 Set variables on the command line before `bash condensekit-install.sh`:
 
 ```bash
-curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.6/install.sh -o condensekit-install.sh
+curl -fsSL https://github.com/playa77/condensekit/releases/download/v1.0.0-rc.7/install.sh -o condensekit-install.sh
 
 # Replace only an existing CondenseKit installation.
 CONDENSEKIT_FORCE=1 bash condensekit-install.sh
@@ -49,7 +49,7 @@ CONDENSEKIT_YES=1 bash condensekit-install.sh
 | `CONDENSEKIT_FORCE` | `0` | `1` passes `--force`; only a recognized CondenseKit directory can be replaced |
 | `CONDENSEKIT_NO_ENABLE` | `0` | `1` skips `hermes plugins enable condensekit` |
 | `CONDENSEKIT_YES` | `0` | `1` passes `--no-allow-tool-override` to Hermes's enable command |
-| `CONDENSEKIT_VERSION` | release tag of the script | Release tag to download (`v1.0.0-rc.6`) |
+| `CONDENSEKIT_VERSION` | release tag of the script | Release tag to download (`v1.0.0-rc.7`) |
 | `CONDENSEKIT_BASE_URL` | GitHub release download URL | Alternate release mirror; the same asset names and `SHA256SUMS` are required |
 
 The script does not change Hermes configuration, enable the desktop half, install Hermes, store provider keys or modify another plugin. It requires the Bash and GNU coreutils already present on Ubuntu/Debian.
@@ -129,21 +129,21 @@ The Hermes plugin manager installs the declared Python dependencies. Supported P
 Each release ships `condensekit-hermes-<version>-linux-x86_64`, a PyInstaller single-file executable containing Python and the complete plugin payload. It needs no Python or Node installation on the target.
 
 ```bash
-chmod +x condensekit-hermes-1.0.0rc6-linux-x86_64
-./condensekit-hermes-1.0.0rc6-linux-x86_64 --version
-./condensekit-hermes-1.0.0rc6-linux-x86_64 info
-./condensekit-hermes-1.0.0rc6-linux-x86_64 install
-./condensekit-hermes-1.0.0rc6-linux-x86_64 extract /path/to/new-folder
+chmod +x condensekit-hermes-1.0.0rc7-linux-x86_64
+./condensekit-hermes-1.0.0rc7-linux-x86_64 --version
+./condensekit-hermes-1.0.0rc7-linux-x86_64 info
+./condensekit-hermes-1.0.0rc7-linux-x86_64 install
+./condensekit-hermes-1.0.0rc7-linux-x86_64 extract /path/to/new-folder
 ```
 
 `install` accepts `--hermes-home PATH` and `--force`. It installs files only; it does not enable the plugin. The executable is an **installer for the Hermes plugin**, not a standalone workbench or a copy of Hermes.
 
 ### Release zip
 
-`condensekit-1.0.0rc6.zip` contains the clean plugin tree under a top-level `condensekit/` directory:
+`condensekit-1.0.0rc7.zip` contains the clean plugin tree under a top-level `condensekit/` directory:
 
 ```bash
-unzip condensekit-1.0.0rc6.zip -d ~/.hermes/plugins
+unzip condensekit-1.0.0rc7.zip -d ~/.hermes/plugins
 # Then enable the agent and desktop halves as described above.
 ```
 
@@ -441,13 +441,13 @@ CI runs on Ubuntu with Python 3.12 and Node 22:
 
 ## Release artifacts
 
-A release tag such as `v1.0.0-rc.6` publishes:
+A release tag such as `v1.0.0-rc.7` publishes:
 
 | Asset | Description |
 | --- | --- |
 | `install.sh` | One-command bootstrap for Ubuntu/Debian x86_64 |
-| `condensekit-hermes-1.0.0rc6-linux-x86_64` | Offline single-file installer executable with embedded payload |
-| `condensekit-1.0.0rc6.zip` | Clean plugin tree with top-level `condensekit/` |
+| `condensekit-hermes-1.0.0rc7-linux-x86_64` | Offline single-file installer executable with embedded payload |
+| `condensekit-1.0.0rc7.zip` | Clean plugin tree with top-level `condensekit/` |
 | `SHA256SUMS` | SHA-256 checksums for the other assets |
 
 Release notes live in [docs/releases](docs/releases). Candidate and final tags are immutable; fixes ship as a new candidate.

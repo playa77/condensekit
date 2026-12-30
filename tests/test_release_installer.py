@@ -15,10 +15,10 @@ SPEC.loader.exec_module(installer)
 def payload_bytes(extra: tuple[str, str] | None = None) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("condensekit/plugin.yaml", "name: condensekit\nversion: 1.0.0-rc.6\n")
+        archive.writestr("condensekit/plugin.yaml", "name: condensekit\nversion: 1.0.0-rc.7\n")
         archive.writestr("condensekit/desktop/plugin.js", "export default {}\n")
         archive.writestr("condensekit/dashboard/plugin_api.py", "router = None\n")
-        archive.writestr("condensekit/pyproject.toml", '[project]\nversion = "1.0.0rc6"\n')
+        archive.writestr("condensekit/pyproject.toml", '[project]\nversion = "1.0.0rc7"\n')
         if extra:
             archive.writestr(extra[0], extra[1])
     return buffer.getvalue()
@@ -27,7 +27,7 @@ def payload_bytes(extra: tuple[str, str] | None = None) -> bytes:
 def test_payload_validation_version_and_safe_extraction(tmp_path):
     with zipfile.ZipFile(io.BytesIO(payload_bytes())) as archive:
         assert installer._verify_archive(archive) == 4
-        assert installer._payload_version(archive) == "1.0.0-rc.6"
+        assert installer._payload_version(archive) == "1.0.0-rc.7"
         destination = tmp_path / "out"
         assert installer._extract_archive(archive, destination) == 4
         assert (destination / "plugin.yaml").read_text().startswith("name: condensekit")

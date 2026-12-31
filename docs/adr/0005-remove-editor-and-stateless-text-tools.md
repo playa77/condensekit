@@ -80,5 +80,18 @@ the empty task list repeated the toolbar's add buttons.
 - Text results are intentionally ephemeral: closing or reloading the app or
   restarting the backend discards them. Users copy results out if they want to
   keep them.
+
+## Amendment: Text tools UI consistency and copy action (2026-12-31)
+
+- The translate action is labelled **English ⇄ German** and uses the same
+  standard button styling as **Properly**; the earlier exact
+  **English<-->German** label and primary button variant are superseded.
+- A copy icon button beside the **Text** label copies the complete current box
+  content to the clipboard, confirms with a check mark and **Copied** for two
+  seconds, and reports clipboard failures inline.
+- Selected text in Text tools text boxes keeps a theme-based selection
+  highlight overlay visible while the native right-click context menu is open,
+  because the host context menu takes focus and hides the textarea's native
+  selection highlight.
 - Historical runs with retired sources or outputs remain readable as generic
   history without offering the removed working-document feature.

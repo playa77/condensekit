@@ -3,6 +3,19 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+Text tools UI consistency and copy action.
+
+### Changed
+
+- **English ⇄ German** replaces the old ASCII label and uses the same standard button styling as **Properly**.
+- Added a copy icon button beside **Text** that copies the full box content and confirms with a check mark and **Copied** before reverting.
+
+### Fixed
+
+- Selected text in Text tools text boxes stays visibly highlighted while the native right-click context menu is open.
+
 ## [1.0.0-rc.8] — 2026-12-31
 
 Workbench consistency, activity logging and Hermes provider inheritance.

@@ -25,6 +25,7 @@ export const CSS = `
 .ck-root *,.ck-modal-backdrop *{box-sizing:border-box}
 .ck-root.ck-settings-page{height:auto;min-height:0;overflow:visible;padding:0;background:none}
 .ck-root :focus-visible,.ck-modal-backdrop :focus-visible{outline:2px solid var(--ck-accent);outline-offset:2px}
+.ck-root ::selection{background:var(--ck-accent) !important;color:var(--ck-bg) !important}
 .ck-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ck-title-wrap{display:flex;flex-direction:column;gap:7px;min-width:0}
 .ck-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -88,6 +89,9 @@ export const CSS = `
 .ck-row-between{justify-content:space-between}
 .ck-spacer{flex:1 1 auto;min-width:0}
 .ck-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ck-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ck-copy-control{display:inline-flex;align-items:center;gap:6px}
+.ck-copy-status{font-size:11px;color:var(--ck-success)}
 .ck-field > label,.ck-label{font-size:11px;font-weight:600;color:var(--ck-text-2)}
 .ck-field-hint{font-size:11px;color:var(--ck-text-3)}
 .ck-field-hint[data-tone="error"]{color:var(--ck-danger)}
@@ -167,6 +171,10 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-log-line[data-status="SKIPPED"] .ck-log-status,.ck-log-line[data-status="CANCELLED"] .ck-log-status{color:var(--ck-text-3)}
 .ck-log-text{color:var(--ck-text);min-width:0}
 .ck-text-tools .ck-textarea-code{min-height:300px}
+.ck-textarea-wrap{position:relative;display:flex;min-width:0}
+.ck-textarea-wrap > textarea{width:100%}
+.ck-textarea-wrap > .ck-selection-mirror{position:absolute;margin:0;padding:5px 8px;border:0;min-height:0;overflow:hidden;resize:none;background:transparent;color:transparent;overflow-wrap:break-word;word-break:normal;tab-size:4;pointer-events:none;user-select:none}
+.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;padding:1px 0}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop{position:fixed;inset:0;top:var(--titlebar-band-height,0px);z-index:var(--z-modal,130);

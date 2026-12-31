@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { errorMessage } from '../helpers.js'
 
 const ACTIONS = {
   translate: {
-    label: 'English<-->German',
+    label: 'English ⇄ German',
     busy: 'Translating…',
     done: 'Translation finished in place. Nothing was saved.'
   },
@@ -27,14 +27,94 @@ function unchangedError(reason) {
   return text.endsWith('.') ? `${text} Your text was not changed.` : `${text}. Your text was not changed.`
 }
 
+async function copyTextToClipboard(value) {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      // Fall through to the legacy path when the Clipboard API is unavailable or denied.
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) {
+    throw new Error('Clipboard unavailable')
+  }
+  const helper = document.createElement('textarea')
+  helper.value = value
+  helper.setAttribute('readonly', '')
+  helper.style.position = 'fixed'
+  helper.style.top = '0'
+  helper.style.left = '-9999px'
+  helper.style.opacity = '0'
+  helper.style.pointerEvents = 'none'
+  document.body.appendChild(helper)
+  helper.select()
+  helper.setSelectionRange(0, value.length)
+  let copied = false
+  try {
+    copied = document.execCommand('copy')
+  } finally {
+    helper.remove()
+  }
+  if (!copied) throw new Error('Clipboard unavailable')
+}
+
+function CopyIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+      <path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+    </svg>
+  )
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M3 8.5l3.2 3.2L13 4.8" />
+    </svg>
+  )
+}
+
 export function TextToolsView({ ctx, api, onStatusChange }) {
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [selectionOverlay, setSelectionOverlay] = useState(null)
   const [job, setJob] = useState(null)
   const [startingAction, setStartingAction] = useState('')
   const [cancelling, setCancelling] = useState(false)
   const pollBusyRef = useRef(false)
+  const copyTimerRef = useRef(null)
+  const textareaRef = useRef(null)
+  const mirrorRef = useRef(null)
 
   const activeJob = job && ['queued', 'running'].includes(job.status) ? job : null
   const busy = Boolean(startingAction || activeJob)
@@ -51,6 +131,46 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
     if (!onStatusChange) return undefined
     return () => onStatusChange({ active: false, label: '' })
   }, [onStatusChange])
+
+  useEffect(() => {
+    setCopied(false)
+    setSelectionOverlay(null)
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [text])
+
+  useEffect(() => {
+    if (!selectionOverlay) return undefined
+    const clear = () => setSelectionOverlay(null)
+    const onKeyDown = event => {
+      if (['Escape', 'Enter', ' ', 'Tab'].includes(event.key)) clear()
+    }
+    document.addEventListener('pointerdown', clear, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('blur', clear)
+    return () => {
+      document.removeEventListener('pointerdown', clear, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('blur', clear)
+    }
+  }, [selectionOverlay])
+
+  useLayoutEffect(() => {
+    if (!selectionOverlay) return
+    const textarea = textareaRef.current
+    const mirror = mirrorRef.current
+    if (!textarea || !mirror) return
+    mirror.style.left = `${textarea.clientLeft}px`
+    mirror.style.top = `${textarea.clientTop}px`
+    mirror.style.width = `${textarea.clientWidth}px`
+    mirror.style.height = `${textarea.clientHeight}px`
+    mirror.scrollTop = textarea.scrollTop
+    mirror.scrollLeft = textarea.scrollLeft
+  }, [selectionOverlay, text])
 
   useEffect(() => {
     if (!activeJob) return undefined
@@ -116,6 +236,27 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
     }
   }
 
+  async function copyAllText() {
+    if (!text) return
+    setError('')
+    try {
+      await copyTextToClipboard(text)
+      setCopied(true)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, 2000)
+    } catch {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+      setCopied(false)
+      setError('Could not copy the text to the clipboard.')
+    }
+  }
+
   async function cancelOperation() {
     if (!activeJob || cancelling) return
     setCancelling(true)
@@ -152,16 +293,52 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
         </div>
       ) : null}
       <div className="ck-field">
-        <label htmlFor="ck-text-tools-input">Text</label>
-        <textarea
-          id="ck-text-tools-input"
-          className="ck-input ck-textarea-code"
-          value={text}
-          onChange={event => setText(event.target.value)}
-          disabled={busy}
-          aria-describedby="ck-text-tools-hint"
-          spellCheck
-        />
+        <div className="ck-field-head">
+          <label htmlFor="ck-text-tools-input" className="ck-label">Text</label>
+          <div className="ck-copy-control">
+            <span className="ck-copy-status" role="status" aria-live="polite">
+              {copied ? 'Copied' : ''}
+            </span>
+            <button
+              type="button"
+              className="ck-icon-btn"
+              onClick={() => void copyAllText()}
+              disabled={!text}
+              aria-label={copied ? 'Copied' : 'Copy all text'}
+              title={copied ? 'Copied' : 'Copy all text'}
+            >
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </button>
+          </div>
+        </div>
+        <div className="ck-textarea-wrap">
+          <textarea
+            ref={textareaRef}
+            id="ck-text-tools-input"
+            className="ck-input ck-textarea-code"
+            value={text}
+            onChange={event => setText(event.target.value)}
+            onPointerDown={event => {
+              if (event.button !== 2) return
+              // The host context menu takes focus, which hides a textarea's native
+              // selection highlight; mirror the selected range while the menu is open.
+              const target = event.currentTarget
+              const start = target.selectionStart ?? 0
+              const end = target.selectionEnd ?? 0
+              setSelectionOverlay(end > start ? { start, end } : null)
+            }}
+            disabled={busy}
+            aria-describedby="ck-text-tools-hint"
+            spellCheck
+          />
+          {selectionOverlay ? (
+            <div
+              ref={mirrorRef}
+              className="ck-textarea-code ck-selection-mirror"
+              aria-hidden="true"
+            >{text.slice(0, selectionOverlay.start)}<span className="ck-selection-mirror-mark">{text.slice(selectionOverlay.start, selectionOverlay.end)}</span>{text.slice(selectionOverlay.end)}</div>
+          ) : null}
+        </div>
         <span id="ck-text-tools-hint" className="ck-field-hint">
           The current box content stays in memory while this tab is open; reloading or restarting clears it.
         </span>
@@ -172,7 +349,6 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
             key={id}
             type="button"
             className="ck-btn"
-            data-variant={id === 'translate' ? 'primary' : undefined}
             onClick={() => void startOperation(id)}
             disabled={busy}
           >

@@ -3,6 +3,12 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+### Fixed
+
+- **Clear queue** uses the standard bordered button styling instead of a borderless custom variant.
+
 ## [1.0.0-rc.7] — 2026-12-30
 
 Workbench clear queue action with confirmation for failed jobs.

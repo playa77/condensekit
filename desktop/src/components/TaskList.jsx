@@ -93,7 +93,6 @@ export function TaskList({
           <button
             type="button"
             className="ck-btn"
-            data-variant="danger-quiet"
             onClick={onClearQueue}
             disabled={!entries.length || runBusy || clearBusy || Boolean(clearPrompt)}
             aria-expanded={Boolean(clearPrompt)}

@@ -11,7 +11,7 @@ def test_unified_package_layout_and_manifest():
     manifest = json.loads((ROOT / "dashboard" / "manifest.json").read_text())
     assert manifest == {"name": "condensekit", "api": "plugin_api.py"}
     plugin = (ROOT / "plugin.yaml").read_text()
-    assert "name: condensekit" in plugin and "version: 1.0.0-rc.7" in plugin
+    assert "name: condensekit" in plugin and "version: 1.0.0-rc.8" in plugin
     assert "manifest_version: 2" in plugin
     assert 'requires_hermes: ">=1.1.0"' in plugin
     assert "config_schema:" in plugin

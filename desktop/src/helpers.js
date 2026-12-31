@@ -487,6 +487,7 @@ export function draftFromSettings(settings) {
   }
   return {
     active_provider: source.active_provider === 'opencode_go' ? 'opencode_go' : 'openrouter',
+    inherit_provider: Boolean(source.using_host_model),
     providers,
     exa_api_key: '',
     clear_exa_api_key: false,

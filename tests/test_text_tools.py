@@ -184,7 +184,7 @@ def test_startup_leaves_legacy_workdocs_directory_untouched_and_out_of_bootstrap
 class _HostRoute:
     provider = "custom"
     model = "glm-5.3-flash"
-    url = "https://opencode.ai/zen/go/v1"
+    base_url = "https://opencode.ai/zen/go/v1"
 
 
 class _HostModels:
@@ -217,10 +217,17 @@ def test_host_model_fallback_uses_hermes_provider_without_condensekit_key(tmp_pa
     assert settings["host_model"] == {
         "available": True,
         "label": "OpenCode Go",
+        "provider_id": "opencode_go",
         "provider": "custom",
         "model": "glm-5.3-flash",
     }
     assert settings["using_host_model"] is True
+    assert settings["effective_provider"] == {
+        "source": "hermes",
+        "provider_id": "opencode_go",
+        "label": "OpenCode Go",
+        "model": "glm-5.3-flash",
+    }
 
     created = c.post(
         "/api/plugins/condensekit/text/transform",
@@ -258,3 +265,9 @@ def test_explicit_provider_key_still_overrides_host_model(tmp_path):
     assert settings["providers"]["openrouter"]["api_key_present"] is True
     assert settings["host_model"]["available"] is True
     assert settings["using_host_model"] is False
+    assert settings["effective_provider"] == {
+        "source": "condensekit",
+        "provider_id": "openrouter",
+        "label": "OpenRouter",
+        "model": "z-ai/glm-5.3-flash",
+    }

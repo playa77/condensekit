@@ -235,6 +235,8 @@ test('settings payload omits last_* fields, masked values, and blank keys', () =
     }
   }
   const draft = draftFromSettings(settings)
+  assert.equal(draft.inherit_provider, false)
+  assert.equal(draftFromSettings({ ...settings, using_host_model: true }).inherit_provider, true)
   assert.equal(draft.providers.openrouter.api_key, '')
   assert.equal(draft.providers.openrouter.api_key_present, true)
   draft.providers.opencode_go.api_key = 'new-secret'

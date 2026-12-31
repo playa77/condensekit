@@ -91,6 +91,7 @@ class TextTransformManager:
                         self._jobs.pop(old_id, None)
         self.start()
         self._queue.put(job.id)
+        _logger.info("Text job %s action=%s status=queued words_in=%d", job.id, job.action, job.words_in)
         return self.public(job)
 
     def _run(self) -> None:
@@ -104,6 +105,8 @@ class TextTransformManager:
             if job is None or job.status == "cancelled":
                 continue
             job.status = "running"
+            _logger.info("Text job %s action=%s status=running", job.id, job.action)
+            started = time.monotonic()
             try:
                 if self._provider_factory is None:
                     raise CondenseError("Provider settings unavailable")
@@ -143,13 +146,20 @@ class TextTransformManager:
                 else:
                     job.status = "error"
                     job.error = str(exc) or "Text operation failed"
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            if job.status == "error":
+                _logger.error(
+                    "Text job %s action=%s status=error words_in=%d words_out=%d elapsed_ms=%d",
+                    job.id, job.action, job.words_in, job.words_out, elapsed_ms,
+                )
             _logger.info(
-                "Text job %s action=%s status=%s words_in=%d words_out=%d",
+                "Text job %s action=%s status=%s words_in=%d words_out=%d elapsed_ms=%d",
                 job.id,
                 job.action,
                 job.status,
                 job.words_in,
                 job.words_out,
+                elapsed_ms,
             )
 
     def cancel(self, job_id: str) -> dict:
@@ -172,6 +182,7 @@ class TextTransformManager:
                 )
             elif job.status == "running" and job.cancel is not None:
                 job.cancel.set()
+                _logger.info("Text job %s action=%s cancel_requested", job.id, job.action)
             return self.public(job)
 
     def get(self, job_id: str) -> dict:

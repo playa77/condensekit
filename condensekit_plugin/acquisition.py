@@ -128,6 +128,18 @@ def _http_client(
     )
 
 
+def _safe_url(url: str) -> str:
+    """Keep host and path in logs; drop userinfo, query strings and fragments."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return "<invalid-url>"
+    path = parsed.path or "/"
+    if len(path) > 100:
+        path = path[:97] + "..."
+    return f"{parsed.hostname or ''}{path}"
+
+
 def _parse_web_url(url: str) -> tuple[str, str]:
     if not isinstance(url, str):
         raise WebFetchError("Enter a full http(s) URL.")
@@ -318,8 +330,11 @@ def fetch_web(
         page = _exa_fetch(clean_url, fallback_host, exa_api_key.strip(), cancel)
         if page is not None:
             _check_cancel(cancel)
+            logger.info("Web fetch OK source=exa url=%s chars=%d", _safe_url(clean_url), len(page.text))
             return page
+        logger.info("Exa unavailable for %s; falling back to direct HTTP", _safe_url(clean_url))
 
+    logger.info("Web fetch START source=http url=%s", _safe_url(clean_url))
     headers = {
         "User-Agent": BROWSER_USER_AGENT,
         "Accept": WEB_ACCEPT,
@@ -346,7 +361,7 @@ def fetch_web(
                     wait = WEB_RETRY_WAITS[attempt]
                     logger.warning(
                         "Web fetch for %s returned HTTP %s; waiting %.0fs before retry %d/2",
-                        clean_url,
+                        _safe_url(clean_url),
                         status,
                         wait,
                         attempt + 1,
@@ -378,7 +393,9 @@ def fetch_web(
                     f"Unexpected HTTP response ({status}) while fetching the page.",
                     status=status,
                 )
-            return _extract_web_response(response, fallback_host, cancel)
+            page = _extract_web_response(response, fallback_host, cancel)
+            logger.info("Web fetch OK source=http url=%s chars=%d", _safe_url(clean_url), len(page.text))
+            return page
 
     raise WebFetchError(f"Could not fetch {clean_url}.")
 
@@ -403,6 +420,7 @@ def capture_text(
     path = capture_output(folder_path, title, fallback)
     existing = read_existing_text(path)
     if existing is not None:
+        logger.info("Capture reused path=%s chars=%d", path.name, len(existing))
         return path, existing, True
     _check_cancel(cancel)
     try:
@@ -410,10 +428,12 @@ def capture_text(
     except OutputExists:
         existing = read_existing_text(path)
         if existing is not None:
+            logger.info("Capture reused path=%s chars=%d", path.name, len(existing))
             return path, existing, True
         # A zero-byte/corrupt capture is not usable evidence; replace it
         # atomically while preserving the no-overwrite rule for real captures.
         write_new(path, text, replace=True)
+    logger.info("Capture saved path=%s chars=%d", path.name, len(text))
     return path, text, False
 
 
@@ -1022,6 +1042,7 @@ def fetch_youtube(
     """Fetch an English YouTube transcript into a reusable capture."""
     _check_cancel(cancel)
     video_id = parse_video_id(ref)
+    logger.info("YouTube transcript START video=%s", video_id)
     title = _fetch_oembed_title(video_id, cancel=cancel)
     folder_path = _absolute_folder(folder)
     capture_path = capture_output(folder_path, title, video_id)
@@ -1040,6 +1061,10 @@ def fetch_youtube(
         )
 
     text, language_code, generated = _fetch_english_transcript(video_id, cancel=cancel)
+    logger.info(
+        "YouTube transcript OK video=%s language=%s generated=%s chars=%d",
+        video_id, language_code, generated, len(text),
+    )
     saved_path, saved_text, reused = capture_text(folder_path, video_id, title, text, cancel=cancel)
     return TranscriptResult(
         video_id=video_id,

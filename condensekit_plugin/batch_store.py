@@ -179,7 +179,13 @@ class BatchStore:
             if any(e["id"] == clean["id"] for e in entries):
                 clean["id"] = "e_" + uuid.uuid4().hex[:12]
             entries.append(clean)
-            return clean, self._commit(entries)
+            batch = self._commit(entries)
+            _logger.info(
+                "Task added entry=%s operation=%s sources=%d targets=%s destination=%s",
+                clean["id"], clean["operation"], len(clean["sources"]),
+                ",".join(clean.get("targets") or []) or "-", "set" if clean.get("destination") else "default",
+            )
+            return clean, batch
 
     def update(self, entry_id: str, patch: dict) -> dict:
         with self._lock:
@@ -190,6 +196,7 @@ class BatchStore:
                     clean = validate_entry(merged)
                     entries[index] = clean
                     self._commit(entries)
+                    _logger.info("Task updated entry=%s fields=%s", entry_id, ",".join(sorted(patch)) or "-")
                     return copy.deepcopy(clean)
             raise CondenseError(f"Unknown task: {entry_id}")
 
@@ -198,7 +205,9 @@ class BatchStore:
             entries = [e for e in self._current["entries"] if e["id"] != entry_id]
             if len(entries) == len(self._current["entries"]):
                 raise CondenseError(f"Unknown task: {entry_id}")
-            return self._commit(entries)
+            batch = self._commit(entries)
+            _logger.info("Task removed entry=%s remaining=%d", entry_id, len(entries))
+            return batch
 
     def reorder(self, ids: list[str]) -> dict:
         with self._lock:
@@ -206,16 +215,23 @@ class BatchStore:
             by_id = {e["id"]: e for e in entries}
             if sorted(ids) != sorted(by_id):
                 raise ValidationError("Reorder must name every current entry exactly once")
-            return self._commit([by_id[i] for i in ids])
+            batch = self._commit([by_id[i] for i in ids])
+            _logger.info("Queue reordered entries=%d", len(ids))
+            return batch
 
     def clear(self) -> dict:
         with self._lock:
-            return self._commit([])
+            removed = len(self._current["entries"])
+            batch = self._commit([])
+            _logger.info("Queue cleared removed=%d", removed)
+            return batch
 
     def replace(self, entries: list[dict]) -> dict:
         clean = [validate_entry(e) for e in entries]
         with self._lock:
-            return self._commit(clean)
+            batch = self._commit(clean)
+            _logger.info("Queue replaced entries=%d", len(clean))
+            return batch
 
     def save_run(self, run: dict) -> None:
         with self._lock:

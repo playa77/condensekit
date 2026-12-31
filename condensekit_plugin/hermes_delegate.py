@@ -261,10 +261,14 @@ def run_hermes(
         return HermesResult(False, error=f"Deliverable folder does not exist: {copy_to.parent}")
 
     tail: deque[str] = deque(maxlen=30)
+    started = time.monotonic()
+    _logger.info("Hermes delegate START label=%s command=%s", label, Path(argv[0]).name)
     try:
         proc = _spawn(argv, prompt, env)
     except OSError as exc:
+        _logger.error("Hermes delegate ERROR label=%s launch_failed=%s", label, exc)
         return HermesResult(False, error=f"Could not launch Hermes CLI: {exc}")
+    _logger.info("Hermes delegate process label=%s pid=%d", label, proc.pid)
 
     def read_output() -> None:
         assert proc.stdout is not None
@@ -289,9 +293,12 @@ def run_hermes(
         proc.wait(timeout=5)
     reader.join(timeout=2)
     tail_text = "\n".join(tail)
+    elapsed = time.monotonic() - started
     if cancelled:
+        _logger.info("Hermes delegate CANCELLED label=%s elapsed=%.2fs", label, elapsed)
         return HermesResult(False, cancelled=True, error="Hermes run cancelled", tail=tail_text)
     if proc.returncode != 0:
+        _logger.error("Hermes delegate ERROR label=%s exit=%d elapsed=%.2fs", label, proc.returncode, elapsed)
         return HermesResult(
             False,
             error=(
@@ -301,6 +308,7 @@ def run_hermes(
             tail=tail_text,
         )
     if not report_path.is_file():
+        _logger.error("Hermes delegate ERROR label=%s missing_report elapsed=%.2fs", label, elapsed)
         return HermesResult(
             False,
             error=(
@@ -312,11 +320,17 @@ def run_hermes(
     try:
         report = report_path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
+        _logger.error("Hermes delegate ERROR label=%s read_report_failed=%s", label, exc)
         return HermesResult(False, error=f"Cannot read Hermes report: {exc}", tail=tail_text)
     try:
         write_new(copy_to, report if report.endswith("\n") else report + "\n", replace=overwrite_copy)
     except Exception as exc:  # typed output errors all become an actionable failure
+        _logger.error("Hermes delegate ERROR label=%s copy_failed=%s", label, exc)
         return HermesResult(False, error=f"Cannot copy Hermes report to {copy_to}: {exc}", tail=tail_text)
+    _logger.info(
+        "Hermes delegate OK label=%s elapsed=%.2fs chars=%d report=%s copy=%s",
+        label, elapsed, len(report), report_path.name, copy_to.name,
+    )
     return HermesResult(True, report_path=report_path, output_path=copy_to, summary=extract_report_summary(report), tail=tail_text)
 
 

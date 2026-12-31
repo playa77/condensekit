@@ -96,7 +96,13 @@ def build_router(dashboard_services: Any) -> APIRouter:
             parallel_llm = body.get("parallel_llm")
             if "parallel_llm" in body and not isinstance(parallel_llm, bool):
                 raise ValidationError("parallel_llm must be a boolean")
-            return {"run": service().start_batch(parallel_llm=parallel_llm)}
+            entry_ids = body.get("entry_ids") if "entry_ids" in body else None
+            if "entry_ids" in body and (
+                not isinstance(entry_ids, list)
+                or not all(isinstance(entry_id, str) and entry_id for entry_id in entry_ids)
+            ):
+                raise ValidationError("entry_ids must be a list of task ids")
+            return {"run": service().start_batch(parallel_llm=parallel_llm, entry_ids=entry_ids)}
         return _call(action)
 
     @router.get("/runs")

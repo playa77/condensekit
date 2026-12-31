@@ -3,7 +3,9 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.8] — 2026-12-31
+
+Workbench consistency, activity logging and Hermes provider inheritance.
 
 ### Changed
 

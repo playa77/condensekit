@@ -3092,11 +3092,11 @@ function TaskList({
 }
 
 // ../desktop/src/components/TextToolsView.jsx
-import { useEffect as useEffect6, useRef as useRef3, useState as useState6 } from "react";
+import { useEffect as useEffect6, useLayoutEffect, useRef as useRef3, useState as useState6 } from "react";
 import { jsx as jsx10, jsxs as jsxs10 } from "react/jsx-runtime";
 var ACTIONS = {
   translate: {
-    label: "English<-->German",
+    label: "English ⇄ German",
     busy: "Translating…",
     done: "Translation finished in place. Nothing was saved."
   },
@@ -3116,14 +3116,88 @@ function unchangedError(reason) {
   const text = String(reason || "The operation failed.");
   return text.endsWith(".") ? `${text} Your text was not changed.` : `${text}. Your text was not changed.`;
 }
+async function copyTextToClipboard(value) {
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(value);
+      return;
+    } catch {
+    }
+  }
+  if (typeof document === "undefined" || !document.body) {
+    throw new Error("Clipboard unavailable");
+  }
+  const helper = document.createElement("textarea");
+  helper.value = value;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.top = "0";
+  helper.style.left = "-9999px";
+  helper.style.opacity = "0";
+  helper.style.pointerEvents = "none";
+  document.body.appendChild(helper);
+  helper.select();
+  helper.setSelectionRange(0, value.length);
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    helper.remove();
+  }
+  if (!copied) throw new Error("Clipboard unavailable");
+}
+function CopyIcon() {
+  return /* @__PURE__ */ jsxs10(
+    "svg",
+    {
+      width: "14",
+      height: "14",
+      viewBox: "0 0 16 16",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: "1.5",
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true",
+      focusable: "false",
+      children: [
+        /* @__PURE__ */ jsx10("rect", { x: "5.5", y: "5.5", width: "8", height: "8", rx: "1.5" }),
+        /* @__PURE__ */ jsx10("path", { d: "M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" })
+      ]
+    }
+  );
+}
+function CheckIcon() {
+  return /* @__PURE__ */ jsx10(
+    "svg",
+    {
+      width: "14",
+      height: "14",
+      viewBox: "0 0 16 16",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: "1.7",
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true",
+      focusable: "false",
+      children: /* @__PURE__ */ jsx10("path", { d: "M3 8.5l3.2 3.2L13 4.8" })
+    }
+  );
+}
 function TextToolsView({ ctx, api, onStatusChange }) {
   const [text, setText] = useState6("");
   const [error, setError] = useState6("");
   const [status, setStatus] = useState6("");
+  const [copied, setCopied] = useState6(false);
+  const [selectionOverlay, setSelectionOverlay] = useState6(null);
   const [job, setJob] = useState6(null);
   const [startingAction, setStartingAction] = useState6("");
   const [cancelling, setCancelling] = useState6(false);
   const pollBusyRef = useRef3(false);
+  const copyTimerRef = useRef3(null);
+  const textareaRef = useRef3(null);
+  const mirrorRef = useRef3(null);
   const activeJob = job && ["queued", "running"].includes(job.status) ? job : null;
   const busy = Boolean(startingAction || activeJob);
   const activeAction = startingAction || activeJob?.action || "";
@@ -3137,6 +3211,43 @@ function TextToolsView({ ctx, api, onStatusChange }) {
     if (!onStatusChange) return void 0;
     return () => onStatusChange({ active: false, label: "" });
   }, [onStatusChange]);
+  useEffect6(() => {
+    setCopied(false);
+    setSelectionOverlay(null);
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [text]);
+  useEffect6(() => {
+    if (!selectionOverlay) return void 0;
+    const clear = () => setSelectionOverlay(null);
+    const onKeyDown = (event) => {
+      if (["Escape", "Enter", " ", "Tab"].includes(event.key)) clear();
+    };
+    document.addEventListener("pointerdown", clear, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      document.removeEventListener("pointerdown", clear, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, [selectionOverlay]);
+  useLayoutEffect(() => {
+    if (!selectionOverlay) return;
+    const textarea = textareaRef.current;
+    const mirror = mirrorRef.current;
+    if (!textarea || !mirror) return;
+    mirror.style.left = `${textarea.clientLeft}px`;
+    mirror.style.top = `${textarea.clientTop}px`;
+    mirror.style.width = `${textarea.clientWidth}px`;
+    mirror.style.height = `${textarea.clientHeight}px`;
+    mirror.scrollTop = textarea.scrollTop;
+    mirror.scrollLeft = textarea.scrollLeft;
+  }, [selectionOverlay, text]);
   useEffect6(() => {
     if (!activeJob) return void 0;
     const jobId = activeJob.id;
@@ -3199,6 +3310,26 @@ function TextToolsView({ ctx, api, onStatusChange }) {
       setStartingAction("");
     }
   }
+  async function copyAllText() {
+    if (!text) return;
+    setError("");
+    try {
+      await copyTextToClipboard(text);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 2e3);
+    } catch {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setCopied(false);
+      setError("Could not copy the text to the clipboard.");
+    }
+  }
   async function cancelOperation() {
     if (!activeJob || cancelling) return;
     setCancelling(true);
@@ -3228,19 +3359,59 @@ function TextToolsView({ ctx, api, onStatusChange }) {
       /* @__PURE__ */ jsx10("span", { children: error })
     ] }) : null,
     /* @__PURE__ */ jsxs10("div", { className: "ck-field", children: [
-      /* @__PURE__ */ jsx10("label", { htmlFor: "ck-text-tools-input", children: "Text" }),
-      /* @__PURE__ */ jsx10(
-        "textarea",
-        {
-          id: "ck-text-tools-input",
-          className: "ck-input ck-textarea-code",
-          value: text,
-          onChange: (event) => setText(event.target.value),
-          disabled: busy,
-          "aria-describedby": "ck-text-tools-hint",
-          spellCheck: true
-        }
-      ),
+      /* @__PURE__ */ jsxs10("div", { className: "ck-field-head", children: [
+        /* @__PURE__ */ jsx10("label", { htmlFor: "ck-text-tools-input", className: "ck-label", children: "Text" }),
+        /* @__PURE__ */ jsxs10("div", { className: "ck-copy-control", children: [
+          /* @__PURE__ */ jsx10("span", { className: "ck-copy-status", role: "status", "aria-live": "polite", children: copied ? "Copied" : "" }),
+          /* @__PURE__ */ jsx10(
+            "button",
+            {
+              type: "button",
+              className: "ck-icon-btn",
+              onClick: () => void copyAllText(),
+              disabled: !text,
+              "aria-label": copied ? "Copied" : "Copy all text",
+              title: copied ? "Copied" : "Copy all text",
+              children: copied ? /* @__PURE__ */ jsx10(CheckIcon, {}) : /* @__PURE__ */ jsx10(CopyIcon, {})
+            }
+          )
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxs10("div", { className: "ck-textarea-wrap", children: [
+        /* @__PURE__ */ jsx10(
+          "textarea",
+          {
+            ref: textareaRef,
+            id: "ck-text-tools-input",
+            className: "ck-input ck-textarea-code",
+            value: text,
+            onChange: (event) => setText(event.target.value),
+            onPointerDown: (event) => {
+              if (event.button !== 2) return;
+              const target = event.currentTarget;
+              const start = target.selectionStart ?? 0;
+              const end = target.selectionEnd ?? 0;
+              setSelectionOverlay(end > start ? { start, end } : null);
+            },
+            disabled: busy,
+            "aria-describedby": "ck-text-tools-hint",
+            spellCheck: true
+          }
+        ),
+        selectionOverlay ? /* @__PURE__ */ jsxs10(
+          "div",
+          {
+            ref: mirrorRef,
+            className: "ck-textarea-code ck-selection-mirror",
+            "aria-hidden": "true",
+            children: [
+              text.slice(0, selectionOverlay.start),
+              /* @__PURE__ */ jsx10("span", { className: "ck-selection-mirror-mark", children: text.slice(selectionOverlay.start, selectionOverlay.end) }),
+              text.slice(selectionOverlay.end)
+            ]
+          }
+        ) : null
+      ] }),
       /* @__PURE__ */ jsx10("span", { id: "ck-text-tools-hint", className: "ck-field-hint", children: "The current box content stays in memory while this tab is open; reloading or restarting clears it." })
     ] }),
     /* @__PURE__ */ jsx10("div", { className: "ck-row ck-row-wrap", children: Object.entries(ACTIONS).map(([id, item]) => /* @__PURE__ */ jsx10(
@@ -3248,7 +3419,6 @@ function TextToolsView({ ctx, api, onStatusChange }) {
       {
         type: "button",
         className: "ck-btn",
-        "data-variant": id === "translate" ? "primary" : void 0,
         onClick: () => void startOperation(id),
         disabled: busy,
         children: item.label
@@ -3997,6 +4167,7 @@ var CSS = `
 .ck-root *,.ck-modal-backdrop *{box-sizing:border-box}
 .ck-root.ck-settings-page{height:auto;min-height:0;overflow:visible;padding:0;background:none}
 .ck-root :focus-visible,.ck-modal-backdrop :focus-visible{outline:2px solid var(--ck-accent);outline-offset:2px}
+.ck-root ::selection{background:var(--ck-accent) !important;color:var(--ck-bg) !important}
 .ck-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ck-title-wrap{display:flex;flex-direction:column;gap:7px;min-width:0}
 .ck-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -4060,6 +4231,9 @@ var CSS = `
 .ck-row-between{justify-content:space-between}
 .ck-spacer{flex:1 1 auto;min-width:0}
 .ck-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ck-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ck-copy-control{display:inline-flex;align-items:center;gap:6px}
+.ck-copy-status{font-size:11px;color:var(--ck-success)}
 .ck-field > label,.ck-label{font-size:11px;font-weight:600;color:var(--ck-text-2)}
 .ck-field-hint{font-size:11px;color:var(--ck-text-3)}
 .ck-field-hint[data-tone="error"]{color:var(--ck-danger)}
@@ -4139,6 +4313,10 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-log-line[data-status="SKIPPED"] .ck-log-status,.ck-log-line[data-status="CANCELLED"] .ck-log-status{color:var(--ck-text-3)}
 .ck-log-text{color:var(--ck-text);min-width:0}
 .ck-text-tools .ck-textarea-code{min-height:300px}
+.ck-textarea-wrap{position:relative;display:flex;min-width:0}
+.ck-textarea-wrap > textarea{width:100%}
+.ck-textarea-wrap > .ck-selection-mirror{position:absolute;margin:0;padding:5px 8px;border:0;min-height:0;overflow:hidden;resize:none;background:transparent;color:transparent;overflow-wrap:break-word;word-break:normal;tab-size:4;pointer-events:none;user-select:none}
+.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;padding:1px 0}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop{position:fixed;inset:0;top:var(--titlebar-band-height,0px);z-index:var(--z-modal,130);

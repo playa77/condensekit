@@ -14,7 +14,12 @@ import {
   taskStatusFromRun
 } from '../helpers.js'
 
-const ACTIVITY_TABS = ['current', 'history', 'log']
+const ACTIVITY_TABS = ['runs', 'log']
+const RUN_FILTERS = [
+  ['all', 'All'],
+  ['active', 'Active'],
+  ['failed', 'Failed']
+]
 
 function RunItem({ item, onRevealPath }) {
   return (
@@ -130,6 +135,21 @@ function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
   )
 }
 
+function runCounts(run) {
+  const items = Array.isArray(run?.items) ? run.items : []
+  const counts = run?.counts || {}
+  const total = counts.total ?? items.length
+  const ok = counts.ok ?? 0
+  const skipped = counts.skipped ?? 0
+  const failed = counts.failed ?? 0
+  const cancelled = counts.cancelled ?? 0
+  return { total, ok, skipped, failed, cancelled, done: ok + skipped }
+}
+
+function countsLabel(counts) {
+  return `Total ${counts.total} · Done ${counts.done} · Failed ${counts.failed}${counts.cancelled ? ` · Cancelled ${counts.cancelled}` : ''}`
+}
+
 export function ActivityDrawer({
   open,
   onClose,
@@ -146,23 +166,94 @@ export function ActivityDrawer({
   runBusy
 }) {
   const trapRef = useFocusTrap(open, onClose)
-  const [tab, setTab] = useState('current')
+  const [tab, setTab] = useState('runs')
+  const [runFilter, setRunFilter] = useState('all')
+  const [selectedRunId, setSelectedRunId] = useState('')
   const [historyRun, setHistoryRun] = useState(null)
-  const [historyId, setHistoryId] = useState('')
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [logQuery, setLogQuery] = useState('')
 
   useEffect(() => {
     if (!open) return
     setHistoryError('')
   }, [open])
 
-  if (!open) return null
+  const runRows = []
+  const seenRunIds = new Set()
+  for (const run of [activeRun, lastRun, ...(recentRuns || [])]) {
+    if (!run?.id || seenRunIds.has(run.id)) continue
+    seenRunIds.add(run.id)
+    const counts = runCounts(run)
+    runRows.push({
+      id: run.id,
+      status: run.status || 'completed',
+      started_at: run.started_at || '',
+      finished_at: run.finished_at || '',
+      counts,
+      run
+    })
+  }
 
-  const currentRun = activeRun || lastRun
-  const currentProgress = runProgress(currentRun)
-  const runRunning = Boolean(activeRun && activeRun.status === 'running')
-  const canRetry = Boolean(currentRun && currentProgress.failed > 0 && !runRunning)
+  const filteredRows = runRows.filter(row => {
+    if (runFilter === 'active') return row.status === 'running'
+    if (runFilter === 'failed') return row.status === 'failed' || row.counts.failed > 0
+    return true
+  })
+
+  const defaultRunId = activeRun?.id || lastRun?.id || runRows[0]?.id || ''
+  const selectedId = runRows.some(row => row.id === selectedRunId) ? selectedRunId : defaultRunId
+  const selectedRun =
+    selectedId === activeRun?.id
+      ? activeRun
+      : selectedId === lastRun?.id
+        ? lastRun
+        : historyRun?.id === selectedId
+          ? historyRun
+          : null
+  const selectedProgress = selectedRun ? runProgress(selectedRun) : null
+  const selectedRunning = Boolean(selectedRun && selectedRun.status === 'running')
+  const canRetry = Boolean(selectedRun && selectedProgress?.failed > 0 && !selectedRunning)
+  const filteredLogs = logQuery.trim()
+    ? logs.filter(line =>
+        `${line.time || ''} ${line.level || ''} ${line.status || ''} ${line.text || ''}`
+          .toLowerCase()
+          .includes(logQuery.trim().toLowerCase())
+      )
+    : logs
+
+  useEffect(() => {
+    if (!open || !selectedId) return
+    if (selectedId === activeRun?.id || selectedId === lastRun?.id) {
+      setHistoryRun(null)
+      setHistoryError('')
+      setHistoryLoading(false)
+      return undefined
+    }
+    if (historyRun?.id === selectedId) return undefined
+    let cancelled = false
+    setHistoryLoading(true)
+    setHistoryError('')
+    api
+      .getRun(selectedId)
+      .then(run => {
+        if (!cancelled) setHistoryRun(run)
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setHistoryRun(null)
+          setHistoryError(errorMessage(err))
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, selectedId, activeRun?.id, lastRun?.id, api, historyRun?.id])
+
+  if (!open) return null
 
   function handleTabKey(event, current) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -173,27 +264,24 @@ export function ActivityDrawer({
     if (el) el.focus()
   }
 
-  const current = currentProgress.current
-  const currentStep = current && current.step ? ` · @${stepLabel(current.step)}` : ''
-
-  async function openHistoryRun(runId) {
-    setHistoryId(runId)
-    setHistoryLoading(true)
-    setHistoryError('')
-    try {
-      const run = await api.getRun(runId)
-      setHistoryRun(run)
-    } catch (err) {
-      setHistoryRun(null)
-      setHistoryError(errorMessage(err))
-    } finally {
-      setHistoryLoading(false)
+  function changeRunFilter(next) {
+    setRunFilter(next)
+    const matches = runRows.filter(row => {
+      if (next === 'active') return row.status === 'running'
+      if (next === 'failed') return row.status === 'failed' || row.counts.failed > 0
+      return true
+    })
+    if (matches.length && !matches.some(row => row.id === selectedId)) {
+      setSelectedRunId(matches[0].id)
     }
   }
 
+  const current = selectedProgress?.current
+  const currentStep = current && current.step ? ` · @${stepLabel(current.step)}` : ''
+
   return (
     <div
-      className="ck-drawer-backdrop"
+      className="ck-modal-backdrop"
       role="presentation"
       onMouseDown={event => {
         if (event.target === event.currentTarget) onClose()
@@ -201,7 +289,7 @@ export function ActivityDrawer({
     >
       <aside
         ref={trapRef}
-        className="ck-drawer"
+        className="ck-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="ck-activity-title"
@@ -213,8 +301,7 @@ export function ActivityDrawer({
         </div>
         <div className="ck-tabs" role="tablist" aria-label="Activity views">
           {[
-            ['current', 'Current'],
-            ['history', 'History'],
+            ['runs', 'Runs'],
             ['log', 'Log']
           ].map(([id, label]) => (
             <button
@@ -236,165 +323,175 @@ export function ActivityDrawer({
         </div>
 
         <div
-          id="ck-activity-panel-current"
-          className={`ck-drawer-body${tab === 'current' ? '' : ' ck-hidden'}`}
+          id="ck-activity-panel-runs"
+          className={`ck-activity-body${tab === 'runs' ? '' : ' ck-hidden'}`}
           role="tabpanel"
-          aria-labelledby="ck-activity-tab-current"
-          hidden={tab !== 'current'}
+          aria-labelledby="ck-activity-tab-runs"
+          hidden={tab !== 'runs'}
         >
-            {!currentRun ? (
-              <div className="ck-empty">No run yet. Create tasks and press Run tasks.</div>
-            ) : (
-              <>
-                <div className="ck-run-header">
-                  <div className="ck-row ck-row-between ck-row-wrap">
-                    <strong>
-                      {runRunning ? 'Current run' : 'Latest run'} · {statusLabel(currentRun.status)}
-                    </strong>
-                    <div className="ck-row ck-row-wrap">
-                      {runRunning ? (
-                        <button
-                          type="button"
-                          className="ck-btn"
-                          data-size="small"
-                          data-variant="danger"
-                          onClick={() => onCancelRun(currentRun.id)}
-                          disabled={runBusy}
-                        >
-                          Cancel
-                        </button>
-                      ) : null}
-                      {canRetry ? (
-                        <button
-                          type="button"
-                          className="ck-btn"
-                          data-size="small"
-                          onClick={() => onRetryFailed(currentRun.id)}
-                          disabled={runBusy}
-                        >
-                          Retry failed ({currentProgress.failed})
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="ck-status-line" aria-live="polite">
-                    {currentProgress.summary}
-                    {current
-                      ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}${currentProgress.running > 1 ? ` (+${currentProgress.running - 1} active)` : ''}`
-                      : ''}
-                  </div>
-                  <progress
-                    className="ck-progress"
-                    max={Math.max(1, currentProgress.total)}
-                    value={currentProgress.processed}
-                    aria-label={`Run progress ${currentProgress.processed} of ${currentProgress.total}`}
-                  />
-                  <div className="ck-kv">
-                    <span className="ck-mono">Run {currentRun.id}</span>
-                    {currentRun.started_at ? <span>Started: {currentRun.started_at}</span> : null}
-                    {currentRun.finished_at ? <span>Finished: {currentRun.finished_at}</span> : null}
-                    <span>Failed: {currentProgress.failed}</span>
-                    <span>Cancelled: {currentProgress.cancelled}</span>
-                  </div>
-                  {currentRun.fatal ? (
-                    <div className="ck-alert" role="alert" data-kind="error">{currentRun.fatal}</div>
-                  ) : null}
-                </div>
-                <RunDetails
-                  run={currentRun}
-                  entries={entries}
-                  onRevealPath={onRevealPath}
-                  defaultOpen
-                />
-              </>
-            )}
-        </div>
-
-        <div
-          id="ck-activity-panel-history"
-          className={`ck-drawer-body${tab === 'history' ? '' : ' ck-hidden'}`}
-          role="tabpanel"
-          aria-labelledby="ck-activity-tab-history"
-          hidden={tab !== 'history'}
-        >
-            {!recentRuns?.length ? (
-              <div className="ck-empty">No run history yet.</div>
-            ) : (
-              <div className="ck-run-history">
-                {recentRuns.map(item => (
-                  <div key={item.id} className="ck-history-row" data-active={item.id === historyId ? 'true' : 'false'}>
-                    <div className="ck-stack-grow">
-                      <strong>{statusLabel(item.status)}</strong>
-                      <span className="ck-muted">
-                        {item.started_at || '—'}
-                        {item.finished_at ? ` → ${item.finished_at}` : ''}
-                      </span>
-                      <span className="ck-kv">
-                        Total {item.counts?.total ?? 0} · Done {(item.counts?.ok ?? 0) + (item.counts?.skipped ?? 0)} · Failed {item.counts?.failed ?? 0}
-                      </span>
-                    </div>
+          {!runRows.length ? (
+            <div className="ck-empty">No runs yet. Create and select tasks, then press Run tasks.</div>
+          ) : (
+            <>
+              <div className="ck-row ck-row-between ck-row-wrap">
+                <div className="ck-tabs" role="group" aria-label="Filter runs">
+                  {RUN_FILTERS.map(([id, label]) => (
                     <button
+                      key={id}
                       type="button"
-                      className="ck-btn"
-                      data-size="small"
-                      onClick={() => void openHistoryRun(item.id)}
+                      className="ck-tab"
+                      data-active={runFilter === id ? 'true' : 'false'}
+                      aria-pressed={runFilter === id}
+                      onClick={() => changeRunFilter(id)}
                     >
-                      Open details
+                      {label}
                     </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {historyLoading ? <p className="ck-muted">Loading run…</p> : null}
-            {historyError ? <div className="ck-alert" role="alert" data-kind="error">{historyError}</div> : null}
-            {historyRun ? (
-              <div className="ck-subcard">
-                <div className="ck-section-head">
-                  <span className="ck-subhead">Run {historyRun.id}</span>
-                  <button
-                    type="button"
-                    className="ck-btn"
-                    data-size="small"
-                    onClick={() => onRetryFailed(historyRun.id)}
-                    disabled={runBusy || runRunning || !(historyRun.counts?.failed > 0)}
-                  >
-                    Retry failed ({historyRun.counts?.failed ?? 0})
-                  </button>
+                  ))}
                 </div>
-                {historyRun.fatal ? (
-                  <div className="ck-alert" role="alert" data-kind="error">{historyRun.fatal}</div>
-                ) : null}
-                <RunDetails run={historyRun} entries={entries} onRevealPath={onRevealPath} />
+                <span className="ck-muted">{filteredRows.length} of {runRows.length} runs</span>
               </div>
-            ) : null}
+
+              {!filteredRows.length ? (
+                <div className="ck-empty">No runs match this filter.</div>
+              ) : (
+                <div className="ck-run-history" role="group" aria-label="Runs">
+                  {filteredRows.map(row => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      className="ck-history-row"
+                      data-active={row.id === selectedId ? 'true' : 'false'}
+                      aria-pressed={row.id === selectedId}
+                      onClick={() => setSelectedRunId(row.id)}
+                    >
+                      <div className="ck-stack-grow">
+                        <div className="ck-row ck-row-between ck-row-wrap">
+                          <strong className="ck-mono">Run {row.id}</strong>
+                          <span className="ck-badge" data-status={row.status}>{statusLabel(row.status)}</span>
+                        </div>
+                        <span className="ck-muted">
+                          {row.started_at || '—'}
+                          {row.finished_at ? ` → ${row.finished_at}` : ''}
+                        </span>
+                        <span className="ck-kv">{countsLabel(row.counts)}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!filteredRows.length ? null : !selectedId ? (
+                <div className="ck-empty">Select a run to inspect its steps.</div>
+              ) : historyError ? (
+                <div className="ck-alert" role="alert" data-kind="error">{historyError}</div>
+              ) : historyLoading && !selectedRun ? (
+                <p className="ck-muted">Loading run…</p>
+              ) : selectedRun ? (
+                <>
+                  <div className="ck-run-header">
+                    <div className="ck-row ck-row-between ck-row-wrap">
+                      <div className="ck-status-line" aria-live="polite">
+                        {selectedProgress.summary}
+                        {current
+                          ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}${selectedProgress.running > 1 ? ` (+${selectedProgress.running - 1} active)` : ''}`
+                          : ''}
+                      </div>
+                      <div className="ck-row ck-row-wrap">
+                        {selectedRunning ? (
+                          <button
+                            type="button"
+                            className="ck-btn"
+                            data-size="small"
+                            data-variant="danger"
+                            onClick={() => onCancelRun(selectedRun.id)}
+                            disabled={runBusy}
+                          >
+                            Cancel
+                          </button>
+                        ) : null}
+                        {canRetry ? (
+                          <button
+                            type="button"
+                            className="ck-btn"
+                            data-size="small"
+                            onClick={() => onRetryFailed(selectedRun.id)}
+                            disabled={runBusy}
+                          >
+                            Retry failed ({selectedProgress.failed})
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <progress
+                      className="ck-progress"
+                      max={Math.max(1, selectedProgress.total)}
+                      value={selectedProgress.processed}
+                      aria-label={`Run progress ${selectedProgress.processed} of ${selectedProgress.total}`}
+                    />
+                    <div className="ck-kv">
+                      {selectedRun.started_at ? <span>Started: {selectedRun.started_at}</span> : null}
+                      {selectedRun.finished_at ? <span>Finished: {selectedRun.finished_at}</span> : null}
+                      <span>Failed: {selectedProgress.failed}</span>
+                      <span>Cancelled: {selectedProgress.cancelled}</span>
+                    </div>
+                    {selectedRun.fatal ? (
+                      <div className="ck-alert" role="alert" data-kind="error">{selectedRun.fatal}</div>
+                    ) : null}
+                  </div>
+                  <RunDetails
+                    run={selectedRun}
+                    entries={entries}
+                    onRevealPath={onRevealPath}
+                    defaultOpen
+                  />
+                </>
+              ) : (
+                <div className="ck-empty">Could not load this run.</div>
+              )}
+            </>
+          )}
         </div>
 
         <div
           id="ck-activity-panel-log"
-          className={`ck-drawer-body${tab === 'log' ? '' : ' ck-hidden'}`}
+          className={`ck-activity-body${tab === 'log' ? '' : ' ck-hidden'}`}
           role="tabpanel"
           aria-labelledby="ck-activity-tab-log"
           hidden={tab !== 'log'}
         >
-            <div className="ck-row ck-row-between ck-row-wrap">
-              <span className="ck-chip">{logs.length} / 500 lines</span>
-              <button type="button" className="ck-btn" data-size="small" onClick={onClearLogs} disabled={!logs.length}>
-                Clear local
-              </button>
-            </div>
-            <div className="ck-log" role="log" aria-label="Activity log">
-              {logs.length === 0 ? (
-                <div className="ck-muted">No log lines yet.</div>
-              ) : (
-                logs.map(line => (
-                  <div key={line.seq} className="ck-log-line" data-status={line.status || ''}>
-                    <span className="ck-log-time">{line.time || ''}</span>
-                    <span className="ck-log-status">{line.status || line.level || 'INFO'}</span>
-                    <span className="ck-log-text">{line.text || ''}</span>
-                  </div>
-                ))
-              )}
-            </div>
+          <div className="ck-row ck-row-wrap">
+            <input
+              className="ck-input ck-log-filter"
+              type="search"
+              value={logQuery}
+              onChange={event => setLogQuery(event.target.value)}
+              placeholder="Filter log lines…"
+              aria-label="Filter activity log"
+            />
+            <span className="ck-chip">
+              {filteredLogs.length === logs.length
+                ? `${logs.length} / 500 lines`
+                : `${filteredLogs.length} of ${logs.length} lines`}
+            </span>
+            <button type="button" className="ck-btn" data-size="small" onClick={onClearLogs} disabled={!logs.length}>
+              Clear local
+            </button>
+          </div>
+          <div className="ck-log" role="log" aria-label="Activity log">
+            {!logs.length ? (
+              <div className="ck-muted">No log lines yet. Start a task or change a setting to generate activity.</div>
+            ) : !filteredLogs.length ? (
+              <div className="ck-muted">No log lines match this filter.</div>
+            ) : (
+              filteredLogs.map(line => (
+                <div key={line.seq} className="ck-log-line" data-status={line.status || ''}>
+                  <span className="ck-log-time">{line.time || ''}</span>
+                  <span className="ck-log-status">{line.status || line.level || 'INFO'}</span>
+                  <span className="ck-log-text">{line.text || ''}</span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </aside>
     </div>

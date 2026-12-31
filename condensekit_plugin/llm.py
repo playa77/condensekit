@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -12,6 +13,8 @@ from urllib.parse import urlparse
 import httpx
 
 from .errors import Cancelled, ModelAuthError, ModelError, RateLimitError, ValidationError
+
+_logger = logging.getLogger("condensekit")
 
 USER_AGENT = "condensekit/1.0"
 _RETRY_WAITS = (1.0, 2.0, 4.0)
@@ -108,17 +111,31 @@ class ChatClient:
 
     def complete(self, system: str, user: str) -> str:
         self._check_cancel()
+        started = time.monotonic()
+        route = "hermes" if self._host_complete is not None else self.provider.provider_id
+        _logger.info(
+            "Model request START provider=%s model=%s route=%s",
+            self.provider.provider_id, self.provider.model_id, route,
+        )
         if self._host_complete is not None:
             try:
                 content = self._host_complete(system, user, float(self.provider.timeout_sec))
             except Cancelled:
                 raise
             except Exception as exc:
+                _logger.error("Model request ERROR provider=%s route=hermes error=%s", self.provider.provider_id, exc)
                 raise ModelError(str(exc) or "Hermes model request failed") from exc
             self._check_cancel()
             if not isinstance(content, str) or not content.strip():
+                _logger.error("Model request ERROR provider=%s route=hermes empty_response", self.provider.provider_id)
                 raise ModelError("Hermes model returned empty content")
-            return content.strip()
+            result = content.strip()
+            _logger.info(
+                "Model request OK provider=%s model=%s route=hermes chars=%d elapsed_ms=%d",
+                self.provider.provider_id, self.provider.model_id, len(result),
+                int((time.monotonic() - started) * 1000),
+            )
+            return result
         body = {
             "model": self.provider.model_id,
             "messages": [
@@ -137,12 +154,22 @@ class ChatClient:
                 response = self._post(body)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 if network_attempt < len(_NETWORK_WAITS):
-                    _cancellable_wait(_NETWORK_WAITS[network_attempt], self.cancel)
+                    wait = _NETWORK_WAITS[network_attempt]
+                    _logger.warning(
+                        "Model request retry provider=%s reason=network wait=%.1fs attempt=%d error=%s",
+                        self.provider.provider_id, wait, network_attempt + 1, type(exc).__name__,
+                    )
+                    _cancellable_wait(wait, self.cancel)
                     network_attempt += 1
                     continue
+                _logger.error(
+                    "Model request ERROR provider=%s reason=unreachable error=%s",
+                    self.provider.provider_id, type(exc).__name__,
+                )
                 raise ModelError(f"Model endpoint unreachable after retries: {exc}") from exc
             status = response.status_code
             if status in (401, 403):
+                _logger.error("Model request ERROR provider=%s status=%d authentication", self.provider.provider_id, status)
                 raise ModelAuthError(f"Model authentication failed (HTTP {status})", status=status)
             if status == 429 or 500 <= status < 600:
                 if transient_attempt < len(_RETRY_WAITS):
@@ -150,22 +177,37 @@ class ChatClient:
                     retry_after = response.headers.get("Retry-After")
                     if retry_after and retry_after.isdigit():
                         wait = min(30.0, max(wait, float(retry_after)))
+                    _logger.warning(
+                        "Model request retry provider=%s status=%d wait=%.1fs attempt=%d",
+                        self.provider.provider_id, status, wait, transient_attempt + 1,
+                    )
                     _cancellable_wait(wait, self.cancel)
                     transient_attempt += 1
                     continue
+                _logger.error("Model request ERROR provider=%s status=%d retries_exhausted", self.provider.provider_id, status)
                 if status == 429:
                     raise RateLimitError("Model rate limit persisted (HTTP 429)", status=429)
                 raise ModelError(f"Model API failed after retries (HTTP {status})", status=status)
             if status < 200 or status >= 300:
+                _logger.error("Model request ERROR provider=%s status=%d", self.provider.provider_id, status)
                 raise ModelError(f"Model request failed (HTTP {status})", status=status)
             try:
                 payload = response.json()
                 content = payload["choices"][0]["message"]["content"]
             except (ValueError, KeyError, IndexError, TypeError) as exc:
+                _logger.error("Model request ERROR provider=%s malformed_response", self.provider.provider_id)
                 raise ModelError("Model returned a malformed response payload") from exc
             if not isinstance(content, str) or not content.strip():
                 if empty_attempt == 0:
+                    _logger.warning("Model request retry provider=%s reason=empty_response", self.provider.provider_id)
                     empty_attempt += 1
                     continue
+                _logger.error("Model request ERROR provider=%s empty_response", self.provider.provider_id)
                 raise ModelError("Model returned empty content after retry")
-            return content.strip()
+            result = content.strip()
+            _logger.info(
+                "Model request OK provider=%s model=%s route=http status=%d chars=%d elapsed_ms=%d",
+                self.provider.provider_id, self.provider.model_id, status, len(result),
+                int((time.monotonic() - started) * 1000),
+            )
+            return result

@@ -338,6 +338,7 @@ class BatchRunner:
                 raise
             except CondenseError as exc:
                 return [{"kind": "folder", "path": source["path"], "display": Path(source["path"]).name, "_error": str(exc)}]
+            _logger.info("Folder scan folder=%s files=%d", Path(source["path"]).name, len(paths))
             return [{"kind": "file", "path": str(p), "display": p.name} for p in paths]
         if kind == "url":
             return [{"kind": "url", "url": source["url"], "display": source["url"]}]
@@ -383,7 +384,17 @@ class BatchRunner:
         return f"{item['operation']}:{item['step']}:{origin}{params}"
 
     def _execute(self, run: dict, entries: list[dict], config: dict, provider: ProviderSettings | None, cancel: threading.Event) -> None:
+        run_started = time.monotonic()
         items = self._plan(entries, run, cancel)
+        operation_counts: dict[str, int] = {}
+        for item in items:
+            operation_counts[item["operation"]] = operation_counts.get(item["operation"], 0) + 1
+        _logger.info(
+            "Run %s START entries=%d items=%d operations=%s parallel_llm=%s",
+            run["id"], len(entries), len(items),
+            ",".join(f"{op}:{count}" for op, count in sorted(operation_counts.items())) or "-",
+            bool(config.get("_parallel_llm", config.get("parallel_llm", False))),
+        )
         self._publish(run)
         research_root = Path(config.get("_research_root") or research_dir())
         if config.get("_parallel_llm", config.get("parallel_llm", False)):
@@ -403,9 +414,10 @@ class BatchRunner:
         else:
             run["status"] = "completed"
         _logger.info(
-            "Run @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s",
-            "OK" if run["status"] == "completed" else run["status"].upper(),
+            "Run %s @all %s succeeded=%d skipped=%d failed=%d cancelled=%d cancelled_flag=%s elapsed=%.2fs",
+            run["id"], "OK" if run["status"] == "completed" else run["status"].upper(),
             counts["ok"], counts["skipped"], counts["failed"], counts["cancelled"], cancel.is_set(),
+            time.monotonic() - run_started,
         )
         self._publish(run)
 
@@ -433,7 +445,16 @@ class BatchRunner:
                 continue
             item["status"] = "running"
             self._publish(run)
+            item_started = time.monotonic()
+            _logger.info(
+                "Run %s %s @%s START operation=%s entry=%s",
+                run["id"], item["source_display"], item["step"], item["operation"], item.get("entry_id", ""),
+            )
             auth_exc = self._run_claimed_item(item, config, provider, cancel, research_root)
+            _logger.info(
+                "Run %s %s @%s finished status=%s elapsed=%.2fs",
+                run["id"], item["source_display"], item["step"], item["status"], time.monotonic() - item_started,
+            )
             if auth_exc is not None:
                 halted = True
                 run["fatal"] = f"Authentication failure halted the run: {auth_exc}"
@@ -557,8 +578,18 @@ class BatchRunner:
                     with state_lock:
                         item["status"] = "running"
                         self._publish(run)
+                    item_started = time.monotonic()
+                    _logger.info(
+                        "Run %s %s @%s START operation=%s entry=%s",
+                        run["id"], item["source_display"], item["step"], item["operation"], item.get("entry_id", ""),
+                    )
                     working = copy.deepcopy(item)
                     auth_exc = self._run_claimed_item(working, config, provider, cancel, research_root)
+                    _logger.info(
+                        "Run %s %s @%s finished status=%s elapsed=%.2fs",
+                        run["id"], working["source_display"], working["step"], working["status"],
+                        time.monotonic() - item_started,
+                    )
                     with state_lock:
                         item.clear()
                         item.update(working)
@@ -669,6 +700,7 @@ class BatchRunner:
 
         prepared = self._prepare(item, config, cancel)
         item["source_display"] = prepared.display
+        _logger.info("%s source ready kind=%s chars=%d", prepared.display, prepared.source_kind_for_count, len(prepared.text))
 
         if operation == "summarize":
             if provider is None:
@@ -750,6 +782,7 @@ class BatchRunner:
     def _run_analysis(self, item: dict, config: dict, cancel: threading.Event, research_root: Path) -> None:
         prepared = self._prepare(item, config, cancel)
         item["source_display"] = prepared.display
+        _logger.info("%s source ready kind=%s chars=%d", prepared.display, prepared.source_kind_for_count, len(prepared.text))
         copy_path = analysis_output(prepared.folder, prepared.stem)
         if copy_path.exists():
             item.update(status="skipped", outputs=[str(copy_path)], message="Analysis copy already exists")

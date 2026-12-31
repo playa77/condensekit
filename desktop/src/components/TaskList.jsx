@@ -10,7 +10,7 @@ export function TaskList({
   lastRun,
   runRunning,
   runBusy,
-  clearPrompt,
+  clearOpen,
   clearBusy,
   parallelLlm,
   onParallelLlmChange,
@@ -23,8 +23,6 @@ export function TaskList({
   onRemoveSelected,
   onBulkDestination,
   onClearQueue,
-  onConfirmClearQueue,
-  onCancelClearQueue,
   onRun,
   onCancelRun,
   onRetryFailed,
@@ -35,6 +33,7 @@ export function TaskList({
   const latestRun = activeRun || lastRun
   const allSelected = entries.length > 0 && entries.every(entry => selectedIds.has(entry.id))
   const selectedEntries = entries.filter(entry => selectedIds.has(entry.id))
+  const selectedCount = selectedEntries.length
   const progress = runProgress(activeRun)
   const statusInfo = useMemo(() => {
     const map = new Map()
@@ -94,9 +93,7 @@ export function TaskList({
             type="button"
             className="ck-btn"
             onClick={onClearQueue}
-            disabled={!entries.length || runBusy || clearBusy || Boolean(clearPrompt)}
-            aria-expanded={Boolean(clearPrompt)}
-            aria-controls={clearPrompt ? 'ck-clear-confirm' : undefined}
+            disabled={!entries.length || runBusy || clearBusy || clearOpen}
           >
             {clearBusy ? 'Clearing…' : 'Clear queue'}
           </button>
@@ -106,48 +103,18 @@ export function TaskList({
               className="ck-btn"
               data-variant="primary"
               onClick={onRun}
-              disabled={!entries.length || runBusy}
+              disabled={!selectedCount || runBusy}
+              title={selectedCount ? undefined : 'Select at least one task to run'}
             >
-              {runBusy ? 'Starting…' : `Run ${entries.length} task${entries.length === 1 ? '' : 's'}`}
+              {runBusy
+                ? 'Starting…'
+                : selectedCount
+                  ? `Run ${selectedCount} task${selectedCount === 1 ? '' : 's'}`
+                  : 'Run tasks'}
             </button>
           )}
         </div>
       </div>
-
-      {clearPrompt ? (
-        <div id="ck-clear-confirm" className="ck-confirm-bar" role="alert">
-          <div className="ck-confirm-copy">
-            <strong className="ck-confirm-title">Clear queue with failed items?</strong>
-            <p className="ck-confirm-detail">
-              The queue has {clearPrompt.failedJobs} failed item{clearPrompt.failedJobs === 1 ? '' : 's'} in{' '}
-              {clearPrompt.failedTasks} task{clearPrompt.failedTasks === 1 ? '' : 's'}. Clearing removes all{' '}
-              {entries.length} task{entries.length === 1 ? '' : 's'}; run history stays in Activity and saved
-              outputs stay on disk.
-            </p>
-          </div>
-          <div className="ck-confirm-actions">
-            <button
-              type="button"
-              className="ck-btn"
-              data-size="small"
-              onClick={onCancelClearQueue}
-              disabled={clearBusy}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="ck-btn"
-              data-size="small"
-              data-variant="danger"
-              onClick={onConfirmClearQueue}
-              disabled={clearBusy}
-            >
-              {clearBusy ? 'Clearing…' : 'Confirm clear queue'}
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       {runRunning ? (
         <div className="ck-run-strip" aria-live="polite">

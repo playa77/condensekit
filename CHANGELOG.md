@@ -5,9 +5,18 @@ the plugin's public package and HTTP contracts.
 
 ## [Unreleased]
 
+### Changed
+
+- Plugin overlays now clear the Hermes titlebar and window controls so the Activity dialog and other dialogs do not cover or get blocked by them.
+- Settings now shows the effective inference provider inherited from Hermes instead of presenting the stored override slot as active; host route detection reads the Hermes SDK `base_url` field and recognizes OpenCode Go endpoints.
+- **Activity** now uses the same centered dialog layout as **Settings** and has **Runs** and **Log** tabs; **Runs** combines the active run and run history in one filterable list with a selected-run detail view.
+- **Log** now preserves recent diagnostic lines across restarts and adds search filtering plus lifecycle logs for queue changes, run planning, item starts and finishes, source capture, model requests and delegate execution.
+- **Run tasks** now runs only the selected tasks and remains disabled until at least one task is selected.
+- Failed-job **Clear queue** confirmation now uses a dimmed modal scrim so the workbench remains visible behind the dialog.
+
 ### Fixed
 
-- **Clear queue** uses the standard bordered button styling instead of a borderless custom variant.
+- **Clear queue** uses the standard bordered button styling instead of a borderless custom variant, and failed-job confirmation opens a modal dialog with **Cancel** and **Clear queue** actions.
 
 ## [1.0.0-rc.7] — 2026-12-30
 

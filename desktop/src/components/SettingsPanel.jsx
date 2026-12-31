@@ -18,6 +18,9 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
   const trapRef = useFocusTrap(dialog, onClose)
   const hostModel = initialSettings?.host_model || null
   const hostModelAvailable = Boolean(hostModel?.available)
+  const effectiveProvider = initialSettings?.effective_provider || null
+  const hostProviderName = hostModel?.label || 'Hermes model provider'
+  const providerSelectValue = draft.inherit_provider && hostModelAvailable ? 'inherit' : draft.active_provider
 
   useEffect(() => {
     if (!initialSettings) return
@@ -30,11 +33,39 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
   const updateProvider = (id, patch) => {
     setDraft(prev => ({
       ...prev,
+      ...(patch.api_key ? { active_provider: id, inherit_provider: false } : {}),
       providers: {
         ...prev.providers,
         [id]: { ...prev.providers[id], ...patch }
       }
     }))
+  }
+
+  function selectProvider(value) {
+    if (value === 'inherit') {
+      setDraft(prev => {
+        const current = prev.active_provider
+        const profile = prev.providers[current] || {}
+        const hasStoredKey = Boolean(profile.api_key_present)
+        const hasDraftKey = Boolean(profile.api_key)
+        return {
+          ...prev,
+          inherit_provider: true,
+          providers: hasStoredKey || hasDraftKey
+            ? {
+                ...prev.providers,
+                [current]: {
+                  ...profile,
+                  api_key: '',
+                  clear_api_key: Boolean(profile.clear_api_key || hasStoredKey)
+                }
+              }
+            : prev.providers
+        }
+      })
+      return
+    }
+    setDraft(prev => ({ ...prev, inherit_provider: false, active_provider: value }))
   }
 
   async function save() {
@@ -81,7 +112,19 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
         Settings are stored in Hermes plugin settings. Provider and Exa keys are write-only and stored in
         the active Hermes profile's secret storage.
       </p>
-      {hostModelAvailable ? (
+      {effectiveProvider ? (
+        <div className="ck-alert" data-kind={effectiveProvider.source === 'hermes' ? 'ok' : undefined} role="status">
+          <strong>Current inference provider: {effectiveProvider.label}</strong>
+          <span>
+            {effectiveProvider.model ? `${effectiveProvider.model} · ` : ''}
+            {effectiveProvider.source === 'hermes'
+              ? 'Inherited from Hermes. No CondenseKit override key is active.'
+              : effectiveProvider.source === 'condensekit'
+                ? 'CondenseKit provider override key is active.'
+                : 'Configure a Hermes model provider or a CondenseKit override key.'}
+          </span>
+        </div>
+      ) : hostModelAvailable ? (
         <div className="ck-alert" data-kind={initialSettings?.using_host_model ? 'ok' : undefined} role="status">
           <strong>
             {initialSettings?.using_host_model ? 'Using Hermes model provider' : 'Hermes model provider available'}
@@ -95,41 +138,52 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
       ) : null}
       <div className="ck-settings-grid">
         <div className="ck-field ck-settings-wide">
-          <label htmlFor={`${idPrefix}-active-provider`}>Active provider</label>
+          <label htmlFor={`${idPrefix}-active-provider`}>Inference provider</label>
           <select
             id={`${idPrefix}-active-provider`}
             className="ck-input"
-            value={draft.active_provider}
-            onChange={event => setDraft(prev => ({ ...prev, active_provider: event.target.value }))}
+            value={providerSelectValue}
+            onChange={event => selectProvider(event.target.value)}
           >
+            {hostModelAvailable ? (
+              <option value="inherit">
+                Inherit from Hermes — {hostModel.label}
+                {hostModel.model ? ` · ${hostModel.model}` : ''}
+              </option>
+            ) : null}
             {PROVIDER_IDS.map(id => (
               <option key={id} value={id}>
-                {draft.providers[id]?.label || id} ({id})
+                {draft.providers[id]?.label || id} ({id}) — CondenseKit override
               </option>
             ))}
           </select>
           <span className="ck-field-hint">
-            {hostModelAvailable
-              ? 'Used only when that provider has an override key; otherwise Hermes’ active model provider is used.'
-              : 'Select the provider whose stored key CondenseKit should use.'}
+            {draft.inherit_provider && hostModelAvailable
+              ? 'Model work follows Hermes’ active provider. Storing an override key below switches to that CondenseKit provider.'
+              : hostModelAvailable
+                ? 'CondenseKit uses this provider only when its override key is stored; otherwise Hermes’ active provider is inherited.'
+                : 'Select the provider whose stored key CondenseKit should use.'}
           </span>
         </div>
 
         {PROVIDER_IDS.map(id => {
           const profile = draft.providers[id]
-          const active = draft.active_provider === id
+          const active = !draft.inherit_provider && draft.active_provider === id
+          const hasKey = Boolean(profile.api_key_present || profile.api_key)
           const keyStatusId = `${idPrefix}-${id}-key-status`
           const roleLabel = hostModelAvailable
-            ? active && profile.api_key_present
+            ? active && hasKey
               ? '· active override'
               : active
                 ? '· selected override'
-                : '· optional override'
+                : hasKey
+                  ? '· stored override (inactive)'
+                  : '· optional override'
             : active
               ? '· active'
               : '· inactive'
           const missingKeyHint = hostModelAvailable
-            ? 'No override key stored. Hermes model provider is used instead.'
+            ? `No override key stored. ${hostProviderName} is inherited from Hermes instead.`
             : 'No key stored for this provider.'
           return (
             <fieldset key={id} className="ck-provider-card">

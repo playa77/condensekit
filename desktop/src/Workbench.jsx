@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { createApi } from './api.js'
 import { ActivityDrawer } from './components/ActivityDrawer.jsx'
+import { ClearQueueDialog } from './components/ClearQueueDialog.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { SourcePickerDialog, WebSourceDialog } from './components/SourcePickerDialog.jsx'
 import { TaskInspector } from './components/TaskInspector.jsx'
@@ -370,7 +371,6 @@ export function Workbench({ ctx }) {
 
   async function performClearQueue() {
     if (clearBusy) return
-    setClearPrompt(null)
     setClearBusy(true)
     setActionError('')
     setActionStatus('')
@@ -384,6 +384,7 @@ export function Workbench({ ctx }) {
       void refreshBootstrap()
     } finally {
       setClearBusy(false)
+      setClearPrompt(null)
     }
   }
 
@@ -399,12 +400,16 @@ export function Workbench({ ctx }) {
   }
 
   async function runBatch() {
-    if (runBusy) return
+    const ids = [...selectedIds]
+    if (runBusy || !ids.length) return
     setRunBusy(true)
     setActionError('')
     setActionStatus('')
     try {
-      const result = await api.runBatch({ parallel_llm: Boolean(boot?.settings?.parallel_llm) })
+      const result = await api.runBatch({
+        parallel_llm: Boolean(boot?.settings?.parallel_llm),
+        entry_ids: ids
+      })
       if (result?.run) setBoot(prev => (prev ? { ...prev, active_run: result.run } : prev))
       setActionStatus('Run started.')
       void refreshBootstrap()
@@ -645,7 +650,7 @@ export function Workbench({ ctx }) {
                 lastRun={lastRun}
                 runRunning={runRunning}
                 runBusy={runBusy}
-                clearPrompt={clearPrompt}
+                clearOpen={Boolean(clearPrompt)}
                 clearBusy={clearBusy}
                 parallelLlm={Boolean(settings?.parallel_llm)}
                 onParallelLlmChange={checked => void changeParallelLlm(checked)}
@@ -658,8 +663,6 @@ export function Workbench({ ctx }) {
                 onRemoveSelected={() => void removeSelected()}
                 onBulkDestination={() => void bulkSetDestinationPrompt()}
                 onClearQueue={requestClearQueue}
-                onConfirmClearQueue={() => void performClearQueue()}
-                onCancelClearQueue={() => setClearPrompt(null)}
                 onRun={() => void runBatch()}
                 onCancelRun={() => void cancelRun()}
                 onRetryFailed={id => void retryFailed(id)}
@@ -728,6 +731,18 @@ export function Workbench({ ctx }) {
             setSettingsOpen(false)
             setActionError('')
             setActionStatus('Settings saved.')
+          }}
+        />
+      ) : null}
+
+      {clearPrompt ? (
+        <ClearQueueDialog
+          summary={clearPrompt}
+          taskCount={entries.length}
+          busy={clearBusy}
+          onConfirm={() => void performClearQueue()}
+          onClose={() => {
+            if (!clearBusy) setClearPrompt(null)
           }}
         />
       ) : null}

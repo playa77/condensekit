@@ -184,6 +184,41 @@ def test_batch_summary_writes_new_file_is_idempotent_and_keeps_source(tmp_path, 
     assert (tmp_path / "report.5x.md").read_text() == "user edited"
 
 
+def test_batch_run_limits_to_selected_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "summarize", fake_summary)
+    c = client()
+    add_key(c)
+    a = tmp_path / "a.md"
+    b = tmp_path / "b.md"
+    a.write_text("alpha content")
+    b.write_text("beta content")
+    added_a = c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(a)}], "targets": ["5x"]}},
+    )
+    added_b = c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(b)}], "targets": ["5x"]}},
+    )
+    assert added_a.status_code == 200 and added_b.status_code == 200
+    a_id = added_a.json()["added"][0]["id"]
+    b_id = added_b.json()["added"][0]["id"]
+
+    started = c.post("/api/plugins/condensekit/batch/run", json={"entry_ids": [a_id]})
+    assert started.status_code == 200, started.text
+    run = wait_run(c, started.json()["run"]["id"])
+    assert run["status"] == "completed"
+    assert run["counts"] == {"total": 1, "ok": 1, "skipped": 0, "failed": 0, "cancelled": 0}
+    assert (tmp_path / "a.5x.md").exists()
+    assert not (tmp_path / "b.5x.md").exists()
+    batch = c.get("/api/plugins/condensekit/bootstrap").json()["batch"]
+    assert [entry["id"] for entry in batch["entries"]] == [a_id, b_id]
+
+    assert c.post("/api/plugins/condensekit/batch/run", json={"entry_ids": []}).status_code == 422
+    assert c.post("/api/plugins/condensekit/batch/run", json={"entry_ids": "bad"}).status_code == 422
+    assert c.post("/api/plugins/condensekit/batch/run", json={"entry_ids": ["missing"]}).status_code == 422
+
+
 def test_mixed_batch_folder_overlap_dedupes_and_bad_file_is_isolated(tmp_path, monkeypatch):
     calls = []
 
@@ -479,6 +514,48 @@ def test_logs_are_redacted(tmp_path):
     assert any("accidental" in line["text"] for line in lines)
     assert "sk-unique-secret-value" not in str(lines)
     assert "abc123" not in str(lines)
+
+
+def test_logs_restore_recent_file_lines_after_restart(tmp_path):
+    from condensekit_plugin import logging_setup
+
+    log_file = tmp_path / "restored.log"
+    log_file.write_text(
+        "2026-12-30 20:43:40 INFO Task added entry=e1 operation=summarize\n"
+        "2026-12-30 20:43:41 ERROR job @5x ERROR failed\n",
+        encoding="utf-8",
+    )
+    logging_setup.reset_log_memory()
+    logging_setup.configure_logging(log_file)
+    lines = logging_setup.recent_logs(0, 10)
+    assert [line["text"] for line in lines] == [
+        "Task added entry=e1 operation=summarize",
+        "job @5x ERROR failed",
+    ]
+    assert lines[1]["status"] == "ERROR"
+
+
+def test_batch_run_logs_lifecycle_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "summarize", fake_summary)
+    c = client()
+    add_key(c)
+    source = tmp_path / "logged.md"
+    source.write_text("alpha content")
+    c.post(
+        "/api/plugins/condensekit/batch/entries",
+        json={"entry": {"operation": "summarize", "sources": [{"kind": "file", "path": str(source)}], "targets": ["5x"]}},
+    )
+    run = wait_run(c, c.post("/api/plugins/condensekit/batch/run").json()["run"]["id"])
+    texts = [line["text"] for line in c.get("/api/plugins/condensekit/logs").json()["lines"]]
+    joined = "\n".join(texts)
+    assert "Task added entry=" in joined
+    assert "Batch run requested tasks=1" in joined
+    assert f"Run {run['id']} START" in joined
+    assert "@5x START operation=summarize" in joined
+    assert "source ready kind=markdown chars=13" in joined
+    assert "@5x finished status=ok" in joined
+    assert f"Run {run['id']} @all OK" in joined
+
 
 def test_batch_run_emits_progress_events(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_module, "summarize", fake_summary)

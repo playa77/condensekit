@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from collections import deque
 from datetime import datetime
@@ -31,6 +32,41 @@ _configured_path: Path | None = None
 _recent: deque[dict] = deque(maxlen=2000)
 _seq = 0
 _seq_lock = threading.Lock()
+_LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (\w+) (.*)$")
+
+
+def _seed_recent_from_file(path: Path) -> None:
+    """Populate the in-memory UI log from the diagnostic file after a restart."""
+    global _seq
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            lines = deque(handle, maxlen=500)
+    except OSError:
+        return
+    with _seq_lock:
+        for raw in lines:
+            raw = raw.rstrip("\n")
+            if not raw:
+                continue
+            match = _LOG_LINE.match(raw)
+            logged_at = match.group(1) if match else ""
+            level = match.group(2) if match else "INFO"
+            text = match.group(3) if match else raw
+            if logged_at:
+                try:
+                    logged_at = datetime.strptime(logged_at, "%Y-%m-%d %H:%M:%S").astimezone().isoformat(timespec="seconds")
+                except ValueError:
+                    pass
+            _seq += 1
+            _recent.append(
+                {
+                    "seq": _seq,
+                    "time": logged_at,
+                    "level": level,
+                    "status": _classify(text),
+                    "text": text,
+                }
+            )
 
 
 def _classify(level: str) -> str:
@@ -103,6 +139,8 @@ def configure_logging(path: Path | None = None, debug: bool | None = None) -> lo
         logger.addHandler(file_handler)
         logger.addHandler(memory)
         logger.addHandler(stderr)
+        if not _recent:
+            _seed_recent_from_file(target)
         _configured_path = target
         return logger
 

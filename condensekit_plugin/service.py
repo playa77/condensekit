@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import __version__
 from .batch_store import BatchStore
@@ -63,6 +64,11 @@ class Service:
             on_change=self._broadcast,
             child_env=self._child_env,
         )
+        _logger.info(
+            "CondenseKit backend ready version=%s data_dir=%s active_provider=%s parallel_llm=%s config_error=%s",
+            __version__, data_root, self.config.get("active_provider", ""),
+            bool(self.config.get("parallel_llm")), bool(self.config_error),
+        )
 
     def reload_config(self) -> None:
         self.config = self.config_store.load()
@@ -115,7 +121,7 @@ class Service:
         return {
             "provider": str(getattr(route, "provider", "") or ""),
             "model": str(getattr(route, "model", "") or ""),
-            "url": str(getattr(route, "url", "") or ""),
+            "url": str(getattr(route, "url", "") or getattr(route, "base_url", "") or ""),
         }
 
     def _host_model_info(self) -> dict[str, Any]:
@@ -123,16 +129,35 @@ class Service:
         route = self._host_model_route() if llm is not None else {}
         provider = route.get("provider", "")
         model = route.get("model", "")
-        url = route.get("url", "").lower()
-        if "opencode.ai" in url or "opencode" in provider.lower():
-            label = "OpenCode Go"
-        elif provider.lower() == "custom":
-            label = "Custom model provider"
+        url = route.get("url", "")
+        provider_key = provider.strip().lower().replace("_", "-")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        route_path = (parsed.path or "").lower()
+        if provider_key == "opencode-go" or (
+            (host == "opencode.ai" or host.endswith(".opencode.ai"))
+            and ("/zen/go" in route_path or "/inference/go" in route_path)
+        ):
+            provider_id, label = "opencode_go", "OpenCode Go"
+        elif "opencode-zen" in provider_key or (
+            (host == "opencode.ai" or host.endswith(".opencode.ai")) and "/zen" in route_path
+        ):
+            provider_id, label = "opencode_zen", "OpenCode Zen"
+        elif provider_key == "openrouter" or host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+            provider_id, label = "openrouter", "OpenRouter"
+        elif provider_key == "custom":
+            provider_id, label = "custom", "Custom model provider"
         elif provider:
-            label = provider
+            provider_id, label = provider_key, provider
         else:
-            label = "Hermes model provider"
-        return {"available": llm is not None, "label": label, "provider": provider, "model": model}
+            provider_id, label = "hermes", "Hermes model provider"
+        return {
+            "available": llm is not None,
+            "label": label,
+            "provider_id": provider_id,
+            "provider": provider,
+            "model": model,
+        }
 
     def _host_complete_callable(self):
         llm = getattr(self.services, "llm", None)
@@ -200,9 +225,30 @@ class Service:
         config["model_id"] = config["providers"][config["active_provider"]]["model_id"]
         host_model = self._host_model_info()
         config["host_model"] = host_model
-        config["using_host_model"] = bool(
-            host_model["available"] and active_profile is not None and not active_profile["api_key_present"]
-        )
+        override_active = bool(active_profile is not None and active_profile["api_key_present"])
+        using_host = bool(host_model["available"] and not override_active)
+        config["using_host_model"] = using_host
+        if override_active and active_profile is not None:
+            config["effective_provider"] = {
+                "source": "condensekit",
+                "provider_id": config["active_provider"],
+                "label": active_profile.get("label") or config["active_provider"],
+                "model": active_profile.get("model_id", ""),
+            }
+        elif using_host:
+            config["effective_provider"] = {
+                "source": "hermes",
+                "provider_id": host_model.get("provider_id", "hermes"),
+                "label": host_model.get("label") or "Hermes model provider",
+                "model": host_model.get("model", ""),
+            }
+        else:
+            config["effective_provider"] = {
+                "source": "none",
+                "provider_id": "",
+                "label": "No inference provider configured",
+                "model": "",
+            }
         config["config_error"] = self.config_error
         return config
 
@@ -241,6 +287,7 @@ class Service:
             changes["exa_api_key"] = ""
         updated = self.config_store.update(changes)
         self.config = updated
+        _logger.info("Settings updated fields=%s", ",".join(sorted(changes)) or "-")
         return self.public_config()
 
     def assert_idle(self) -> None:
@@ -253,15 +300,32 @@ class Service:
         if active is not None and active.get("status") == "running":
             raise BusyError("A run is already in progress. Wait for it or cancel it before starting another.")
 
-    def start_batch(self, parallel_llm: bool | None = None) -> dict:
+    def start_batch(
+        self,
+        parallel_llm: bool | None = None,
+        entry_ids: list[str] | None = None,
+    ) -> dict:
         self._require_config()
         self.assert_idle()
         self.assert_idle_quick_conflict()
         if parallel_llm is not None and not isinstance(parallel_llm, bool):
             raise ValidationError("parallel_llm must be a boolean")
+        if entry_ids is not None and (
+            not isinstance(entry_ids, list)
+            or not entry_ids
+            or not all(isinstance(entry_id, str) and entry_id for entry_id in entry_ids)
+        ):
+            raise ValidationError("Select at least one valid task to run")
         config = self.config_store.load()
         snapshot = self.batch_store.snapshot()
         entries = snapshot["entries"]
+        if entry_ids is not None:
+            by_id = {entry["id"]: entry for entry in entries}
+            missing = [entry_id for entry_id in entry_ids if entry_id not in by_id]
+            if missing:
+                raise ValidationError(f"Unknown task: {missing[0]}")
+            requested = set(entry_ids)
+            entries = [entry for entry in entries if entry["id"] in requested]
         if not entries:
             raise ValidationError("There are no tasks to run")
         needs_model = False
@@ -283,6 +347,10 @@ class Service:
             raise ValidationError(f"Destination folder does not exist: {destination}")
         if destination:
             runtime["_destination"] = destination
+        _logger.info(
+            "Batch run requested tasks=%d queue_total=%d selected_only=%s parallel_llm=%s",
+            len(entries), len(snapshot["entries"]), entry_ids is not None, runtime["_parallel_llm"],
+        )
         return self.runner.start(entries, runtime, provider)
 
     def assert_idle_quick_conflict(self) -> None:
@@ -292,6 +360,7 @@ class Service:
         run = self.runner.cancel(run_id)
         if run is None:
             raise CondenseError("Unknown run")
+        _logger.info("Cancellation requested run=%s", run_id)
         return run
 
     def add_entries(self, body: dict) -> dict:
@@ -340,6 +409,7 @@ class Service:
                 entry["analyze"] = step == "analysis"
             entries.append(entry)
         batch = self.batch_store.replace(entries)
+        _logger.info("Retry failed requested run=%s requeued=%d", run_id, len(entries))
         return {"batch": batch}
 
     def bootstrap(self) -> dict:
@@ -362,6 +432,7 @@ class Service:
     def reset_settings(self) -> dict:
         self.config = self.config_store.reset()
         self.config_error = ""
+        _logger.warning("Configuration reset to defaults")
         return self.public_config()
 
     def logs(self, after: int, limit: int) -> list[dict]:

@@ -51,8 +51,6 @@ export const CSS = `
 .ck-btn:disabled{opacity:.48;cursor:not-allowed}
 .ck-btn[data-variant="primary"]{background:var(--ui-bg-primary,var(--ck-accent));border-color:var(--ck-accent);color:var(--ui-text-primary)}
 .ck-btn[data-variant="danger"]{color:var(--ck-danger);border-color:var(--ck-danger)}
-.ck-btn[data-variant="danger-quiet"]{background:none;border-color:transparent;color:var(--ck-danger)}
-.ck-btn[data-variant="danger-quiet"]:hover:not(:disabled){background:var(--ck-hover);border-color:var(--ck-danger)}
 .ck-btn[data-variant="ghost"]{background:none;border-color:var(--ck-border);color:var(--ck-text-2)}
 .ck-btn[data-size="small"]{min-height:24px;padding:2px 7px;font-size:11px}
 .ck-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;

@@ -9,6 +9,7 @@ import { SourcePickerDialog, WebSourceDialog } from './components/SourcePickerDi
 import { TaskInspector } from './components/TaskInspector.jsx'
 import { TaskList } from './components/TaskList.jsx'
 import { TextToolsView } from './components/TextToolsView.jsx'
+import { ReadOnlySelectionHighlight } from './selection.jsx'
 import {
   activityBadgeLabel,
   buildBulkDestinationPatches,
@@ -41,6 +42,7 @@ export function Workbench({ ctx }) {
   const [view, setView] = useState('workbench')
 
   const aliveRef = useRef(false)
+  const rootRef = useRef(null)
   const pollBusyRef = useRef(false)
   const logsBusyRef = useRef(false)
   const logCursorRef = useRef(0)
@@ -531,7 +533,7 @@ export function Workbench({ ctx }) {
   const narrow = Boolean(viewport && (viewport.narrow || (typeof viewport.width === 'number' && viewport.width < 760)))
 
   return (
-    <div className="ck-root" data-narrow={narrow ? 'true' : 'false'}>
+    <div ref={rootRef} className="ck-root" data-narrow={narrow ? 'true' : 'false'}>
       <header className="ck-header">
         <div className="ck-title-wrap">
           <div className="ck-title-row">
@@ -762,6 +764,7 @@ export function Workbench({ ctx }) {
         onRevealPath={path => void revealPath(path)}
         runBusy={runBusy}
       />
+      <ReadOnlySelectionHighlight rootRef={rootRef} />
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
   errorMessage
 } from '../helpers.js'
 import { useFocusTrap } from '../focus.js'
+import { ReadOnlySelectionHighlight, SelectableInput } from '../selection.jsx'
 
 export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headingId, dialog = false }) {
   const [draft, setDraft] = useState(() => draftFromSettings(initialSettings))
@@ -192,7 +193,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               </legend>
               <div className="ck-field">
                 <label htmlFor={`${idPrefix}-${id}-label`}>Label</label>
-                <input
+                <SelectableInput
                   id={`${idPrefix}-${id}-label`}
                   className="ck-input"
                   type="text"
@@ -202,7 +203,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               </div>
               <div className="ck-field">
                 <label htmlFor={`${idPrefix}-${id}-base-url`}>Base URL</label>
-                <input
+                <SelectableInput
                   id={`${idPrefix}-${id}-base-url`}
                   className="ck-input ck-mono"
                   type="text"
@@ -213,7 +214,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               </div>
               <div className="ck-field">
                 <label htmlFor={`${idPrefix}-${id}-model`}>Model ID</label>
-                <input
+                <SelectableInput
                   id={`${idPrefix}-${id}-model`}
                   className="ck-input ck-mono"
                   type="text"
@@ -331,7 +332,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
         </div>
         <div className="ck-field ck-settings-wide">
           <label htmlFor={`${idPrefix}-hermes`}>Hermes command</label>
-          <input
+          <SelectableInput
             id={`${idPrefix}-hermes`}
             className="ck-input ck-mono"
             type="text"
@@ -426,6 +427,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
 
 export function SettingsPage({ ctx }) {
   const api = useMemo(() => createApi(ctx), [ctx])
+  const rootRef = useRef(null)
   const [settings, setSettings] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -450,7 +452,7 @@ export function SettingsPage({ ctx }) {
   }, [api])
 
   return (
-    <div className="ck-root ck-settings-page">
+    <div ref={rootRef} className="ck-root ck-settings-page">
       {loading ? (
         <div className="ck-status-line" role="status" aria-live="polite">
           Loading settings…
@@ -472,6 +474,7 @@ export function SettingsPage({ ctx }) {
           />
         </section>
       ) : null}
+      <ReadOnlySelectionHighlight rootRef={rootRef} />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useFocusTrap } from '../focus.js'
+import { SelectableTextarea } from '../selection.jsx'
 import {
   buildBatchEntry,
   errorMessage,
@@ -500,7 +501,7 @@ export function WebSourceDialog({
           <label htmlFor="ck-web-dialog-urls">
             {isYouTube ? 'YouTube URLs or video IDs' : 'Web URLs'}
           </label>
-          <textarea
+          <SelectableTextarea
             id="ck-web-dialog-urls"
             className="ck-input ck-textarea"
             value={urlText}

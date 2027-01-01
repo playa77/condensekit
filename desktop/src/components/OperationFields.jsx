@@ -1,4 +1,5 @@
 import { LANGUAGES, TARGET_RATIOS, parseWordTarget } from '../helpers.js'
+import { SelectableTextarea } from '../selection.jsx'
 
 export function OperationFields({ draft, onChange, idPrefix }) {
   const operation = draft.operation
@@ -74,7 +75,7 @@ export function OperationFields({ draft, onChange, idPrefix }) {
       {operation === 'research' ? (
         <div className="ck-field">
           <label htmlFor={`${idPrefix}-research-instructions`}>Research instructions *</label>
-          <textarea
+          <SelectableTextarea
             id={`${idPrefix}-research-instructions`}
             className="ck-input ck-textarea"
             value={draft.instructions || ''}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { useFocusTrap } from '../focus.js'
+import { SelectableInput } from '../selection.jsx'
 import {
   errorMessage,
   groupRunItemsByTask,
@@ -460,8 +461,9 @@ export function ActivityDrawer({
           hidden={tab !== 'log'}
         >
           <div className="ck-row ck-row-wrap">
-            <input
+            <SelectableInput
               className="ck-input ck-log-filter"
+              wrapperClassName="ck-input-wrap ck-log-filter-wrap"
               type="search"
               value={logQuery}
               onChange={event => setLogQuery(event.target.value)}

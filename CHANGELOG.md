@@ -3,9 +3,9 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
-## [Unreleased]
+## [1.0.0-rc.10] — 2027-01-01
 
-Project-wide text selection visibility.
+Project-wide text selection visibility, YouTube transcript fixes and task input defaults.
 
 ### Changed
 

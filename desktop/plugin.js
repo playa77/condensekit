@@ -891,6 +891,7 @@ function createApi(ctx) {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set(["text", "search", "url", "tel"]);
+var HIGHLIGHT_NAME = "ck-selection";
 function isTextInput(element) {
   if (!element) return false;
   if (element instanceof HTMLTextAreaElement) return true;
@@ -926,9 +927,7 @@ function captureRange(root) {
   const node = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
   if (!node || !root.contains(node)) return null;
   if (!String(selection.toString())) return null;
-  const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0).map((rect) => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }));
-  if (!rects.length) return null;
-  return { kind: "range", rects };
+  return { kind: "range", range: range.cloneRange() };
 }
 function captureSelection(root, target) {
   const field = editableFieldFromTarget(target, root);
@@ -1014,12 +1013,24 @@ function SelectionHighlight({ rootRef }) {
     };
   }, [rootRef]);
   useLayoutEffect(() => {
-    if (!snapshot || snapshot.kind !== "field") return;
+    if (!snapshot) return void 0;
+    if (snapshot.kind === "range") {
+      if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
+        return void 0;
+      }
+      const highlight = new Highlight(snapshot.range);
+      CSS.highlights.set(HIGHLIGHT_NAME, highlight);
+      return () => {
+        if (CSS.highlights.get(HIGHLIGHT_NAME) === highlight) {
+          CSS.highlights.delete(HIGHLIGHT_NAME);
+        }
+      };
+    }
     const target = snapshot.element;
     const mirror = mirrorRef.current;
     if (!target || !target.isConnected || !mirror) {
       setSnapshot(null);
-      return;
+      return void 0;
     }
     const rect = target.getBoundingClientRect();
     mirror.style.left = `${rect.left + target.clientLeft}px`;
@@ -1030,23 +1041,9 @@ function SelectionHighlight({ rootRef }) {
     mirror.style.whiteSpace = target instanceof HTMLTextAreaElement ? "pre-wrap" : "pre";
     mirror.scrollTop = target.scrollTop;
     mirror.scrollLeft = target.scrollLeft;
+    return void 0;
   }, [snapshot]);
-  if (!snapshot) return null;
-  if (snapshot.kind === "range") {
-    return /* @__PURE__ */ jsx("div", { className: "ck-selection-overlay", "aria-hidden": "true", children: snapshot.rects.map((rect, index) => /* @__PURE__ */ jsx(
-      "div",
-      {
-        className: "ck-selection-overlay-rect",
-        style: {
-          left: `${rect.left}px`,
-          top: `${rect.top}px`,
-          width: `${rect.width}px`,
-          height: `${rect.height}px`
-        }
-      },
-      index
-    )) });
-  }
+  if (!snapshot || snapshot.kind !== "field") return null;
   const slices = selectionSlices(snapshot.element.value, snapshot.start, snapshot.end);
   return /* @__PURE__ */ jsxs("div", { ref: mirrorRef, className: "ck-selection-mirror", "aria-hidden": "true", children: [
     slices.before,
@@ -4346,7 +4343,7 @@ function Workbench({ ctx }) {
 }
 
 // ../desktop/src/styles.js
-var CSS = `
+var CSS2 = `
 .ck-root{
   --ck-bg:var(--ui-bg-editor,var(--ui-bg-chrome,var(--ui-bg-secondary)));
   --ck-panel:var(--ui-bg-secondary,var(--ui-bg-tertiary));
@@ -4372,6 +4369,7 @@ var CSS = `
 .ck-root.ck-settings-page{height:auto;min-height:0;overflow:visible;padding:0;background:none}
 .ck-root :focus-visible,.ck-modal-backdrop :focus-visible{outline:2px solid var(--ck-accent);outline-offset:2px}
 .ck-root ::selection{background:var(--ck-accent) !important;color:var(--ck-bg) !important}
+.ck-root ::highlight(ck-selection){background-color:var(--ck-accent);color:var(--ck-bg)}
 .ck-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ck-title-wrap{display:flex;flex-direction:column;gap:7px;min-width:0}
 .ck-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -4520,10 +4518,7 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-text-tools .ck-textarea-code{min-height:300px}
 .ck-selection-mirror{position:fixed;margin:0;border:0;overflow:hidden;background:transparent;color:transparent;
   pointer-events:none;user-select:none;box-sizing:border-box;z-index:calc(var(--z-modal,130) + 2)}
-.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;
-  -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.ck-selection-overlay{position:fixed;inset:0;pointer-events:none;z-index:calc(var(--z-modal,130) + 2)}
-.ck-selection-overlay-rect{position:fixed;background:var(--ck-accent);opacity:.45;border-radius:2px}
+.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;padding:1px 0}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop{position:fixed;inset:0;top:var(--titlebar-band-height,0px);z-index:var(--z-modal,130);
@@ -4581,7 +4576,7 @@ function installStyles(ctx) {
   if (existing) existing.remove();
   const style = document.createElement("style");
   style.id = "condensekit-desktop-style";
-  style.textContent = CSS;
+  style.textContent = CSS2;
   document.head.append(style);
   ctx.onDispose(() => style.remove());
 }

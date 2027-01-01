@@ -9,7 +9,7 @@ Plugin-wide UI consistency and selection preservation.
 
 ### Changed
 
-- Text selection now stays visibly highlighted while the host context menu is open across all plugin text inputs, textareas and selectable read-only text, using one shared selection overlay instead of the Text-tools-only mirror.
+- Text selection now stays visibly highlighted while the host context menu is open across all plugin text inputs, textareas and selectable read-only text. Text fields use an aligned mirror and read-only text uses the CSS Custom Highlight API, both with the approved accent-background, contrasting-text style from Text tools.
 - Copy actions now use one shared icon-button pattern with **Copied** confirmation and inline failure feedback in Text tools, Activity report excerpts, output/report paths and the visible/filtered log.
 - All plugin dialogs now use one shell with the same header **Close**, focus trap, dimmed translucent scrim and busy-state dismissal rules; the clear-queue confirmation uses the standard shell too.
 - Buttons, icon buttons, form fields, alerts, status lines and empty states now come from shared UI primitives; action icons use one SVG family and required markers/error descriptions are consistent.

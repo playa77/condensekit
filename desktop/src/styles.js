@@ -26,6 +26,7 @@ export const CSS = `
 .ck-root.ck-settings-page{height:auto;min-height:0;overflow:visible;padding:0;background:none}
 .ck-root :focus-visible,.ck-modal-backdrop :focus-visible{outline:2px solid var(--ck-accent);outline-offset:2px}
 .ck-root ::selection{background:var(--ck-accent) !important;color:var(--ck-bg) !important}
+.ck-root ::highlight(ck-selection){background-color:var(--ck-accent);color:var(--ck-bg)}
 .ck-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ck-title-wrap{display:flex;flex-direction:column;gap:7px;min-width:0}
 .ck-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -174,10 +175,7 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-text-tools .ck-textarea-code{min-height:300px}
 .ck-selection-mirror{position:fixed;margin:0;border:0;overflow:hidden;background:transparent;color:transparent;
   pointer-events:none;user-select:none;box-sizing:border-box;z-index:calc(var(--z-modal,130) + 2)}
-.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;
-  -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.ck-selection-overlay{position:fixed;inset:0;pointer-events:none;z-index:calc(var(--z-modal,130) + 2)}
-.ck-selection-overlay-rect{position:fixed;background:var(--ck-accent);opacity:.45;border-radius:2px}
+.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;padding:1px 0}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop{position:fixed;inset:0;top:var(--titlebar-band-height,0px);z-index:var(--z-modal,130);

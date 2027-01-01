@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { selectionSlices } from './helpers.js'
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel'])
+const HIGHLIGHT_NAME = 'ck-selection'
 
 function isTextInput(element) {
   if (!element) return false
@@ -46,11 +47,7 @@ function captureRange(root) {
     : range.commonAncestorContainer.parentElement
   if (!node || !root.contains(node)) return null
   if (!String(selection.toString())) return null
-  const rects = Array.from(range.getClientRects())
-    .filter(rect => rect.width > 0 && rect.height > 0)
-    .map(rect => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }))
-  if (!rects.length) return null
-  return { kind: 'range', rects }
+  return { kind: 'range', range: range.cloneRange() }
 }
 
 function captureSelection(root, target) {
@@ -90,8 +87,8 @@ function copyComputedTextStyle(target, mirror) {
 
 /**
  * Preserve the visual selection highlight while the host context menu holds
- * focus. Textareas and single-line inputs use an aligned mirror; ordinary DOM
- * text uses fixed rectangles copied from the selected range.
+ * focus. Textareas and single-line inputs use an aligned text mirror; ordinary
+ * DOM text uses the CSS Custom Highlight API with the same theme colors.
  */
 export function SelectionHighlight({ rootRef }) {
   const [snapshot, setSnapshot] = useState(null)
@@ -146,12 +143,28 @@ export function SelectionHighlight({ rootRef }) {
   }, [rootRef])
 
   useLayoutEffect(() => {
-    if (!snapshot || snapshot.kind !== 'field') return
+    if (!snapshot) return undefined
+    if (snapshot.kind === 'range') {
+      if (
+        typeof CSS === 'undefined' ||
+        !CSS.highlights ||
+        typeof Highlight === 'undefined'
+      ) {
+        return undefined
+      }
+      const highlight = new Highlight(snapshot.range)
+      CSS.highlights.set(HIGHLIGHT_NAME, highlight)
+      return () => {
+        if (CSS.highlights.get(HIGHLIGHT_NAME) === highlight) {
+          CSS.highlights.delete(HIGHLIGHT_NAME)
+        }
+      }
+    }
     const target = snapshot.element
     const mirror = mirrorRef.current
     if (!target || !target.isConnected || !mirror) {
       setSnapshot(null)
-      return
+      return undefined
     }
     const rect = target.getBoundingClientRect()
     mirror.style.left = `${rect.left + target.clientLeft}px`
@@ -162,27 +175,10 @@ export function SelectionHighlight({ rootRef }) {
     mirror.style.whiteSpace = target instanceof HTMLTextAreaElement ? 'pre-wrap' : 'pre'
     mirror.scrollTop = target.scrollTop
     mirror.scrollLeft = target.scrollLeft
+    return undefined
   }, [snapshot])
 
-  if (!snapshot) return null
-  if (snapshot.kind === 'range') {
-    return (
-      <div className="ck-selection-overlay" aria-hidden="true">
-        {snapshot.rects.map((rect, index) => (
-          <div
-            key={index}
-            className="ck-selection-overlay-rect"
-            style={{
-              left: `${rect.left}px`,
-              top: `${rect.top}px`,
-              width: `${rect.width}px`,
-              height: `${rect.height}px`
-            }}
-          />
-        ))}
-      </div>
-    )
-  }
+  if (!snapshot || snapshot.kind !== 'field') return null
   const slices = selectionSlices(snapshot.element.value, snapshot.start, snapshot.end)
   return (
     <div ref={mirrorRef} className="ck-selection-mirror" aria-hidden="true">

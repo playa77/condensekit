@@ -40,11 +40,12 @@ each view.
   mounted once at each plugin root (Workbench and the standalone Settings page).
   It captures the selection on right-click `pointerdown`, `contextmenu` or the
   keyboard context-menu key before host focus changes. Textareas and single-line
-  text inputs get an aligned mirror using computed typography, padding and
-  scroll offsets; read-only DOM text gets fixed highlight rectangles from the
-  selected range. The overlay clears on pointerdown, dismissal keys, copy,
-  input, scroll, resize or window blur. Selection colors still come from theme
-  variables.
+  text inputs get an aligned text mirror with the approved accent-background,
+  contrasting-text mark, using computed typography, padding and scroll offsets.
+  Read-only DOM text uses the CSS Custom Highlight API (`::highlight`) with the
+  same accent background and contrasting text colors. The highlight clears on
+  pointerdown, dismissal keys, copy, input, scroll, resize or window blur.
+  Colors still come from theme variables.
 - **Copy actions share one behavior.** `CopyButton` offers the same icon,
   **Copied** confirmation, two-second reset and inline **Copy failed** status.
   It is used for Text tools, Activity log (visible/filtered lines), report
@@ -61,13 +62,14 @@ highlight works for content that has no copy button.
 ## Consequences
 
 - Host-owned surfaces outside the plugin roots (for example a Hermes editor or
-  viewer opened separately) are not covered by the plugin selection overlay.
-- Read-only text selections are represented by translucent accent rectangles
-  over the existing glyphs; input and textarea selections use an exact text
-  mirror. Native context-menu copy/open actions continue to use the host's own
-  selection.
-- The overlay is visual only and does not change copy/cut behavior or persisted
-  text.
+  viewer opened separately) are not covered by the plugin selection highlight.
+- Textarea and input selections use the approved opaque accent-background and
+  contrasting-text mirror. Read-only text uses the same colors through the CSS
+  Custom Highlight API; if an engine lacks that API, it falls back to the
+  native selection. Native context-menu copy/open actions continue to use the
+  host's own selection.
+- The highlight is visual only and does not change copy/cut behavior or
+  persisted text.
 - Dialog backdrops are now consistently translucent for every plugin dialog;
   the clear-queue confirmation still leaves the workbench visible behind its
   scrim.

@@ -15,7 +15,7 @@ Project-wide text selection visibility.
 
 ### Fixed
 
-- YouTube transcript fetching now uses another available manual or generated caption track instead of failing when no English track exists, while still preferring a manual English track when present.
+- YouTube transcript fetching now restores the original app's standard retrieval flow: a browser-like HTTP session and `fetch(video_id, languages=["en"])` first, falling back only on `NoTranscriptFound` to the first available manual or generated track.
 - Selected text remains visible and aligned while the native right-click context menu takes focus, without replacing the Text tools implementation or introducing a different selection style.
 
 ## [1.0.0-rc.9] — 2026-12-31

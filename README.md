@@ -299,7 +299,7 @@ Retry policy:
 - Empty model content: retried once.
 - Malformed payloads and other non-2xx statuses: no retry.
 
-Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain text and PDF, attempts at most three times with 10- and 30-second waits on throttling/5xx, and falls back from Exa on any Exa failure. Retrieval connections to the same normalized domain are globally serialized and paced across threads and processes with a shared per-domain stamp (one in-flight connection and a 2-second start gap); different domains can proceed concurrently. YouTube title and caption requests use a shared cross-process politeness stamp with a 20-second global gap, prefer a manual English track when available and otherwise use another available manual or generated caption track, and save timestamp-free cleaned paragraphs.
+Web fetching uses browser headers, follows redirects, supports HTML/XHTML, plain text and PDF, attempts at most three times with 10- and 30-second waits on throttling/5xx, and falls back from Exa on any Exa failure. Retrieval connections to the same normalized domain are globally serialized and paced across threads and processes with a shared per-domain stamp (one in-flight connection and a 2-second start gap); different domains can proceed concurrently. YouTube title and caption requests use a shared cross-process politeness stamp with a 20-second global gap. Transcript retrieval uses the library's standard `fetch` call with a browser-like HTTP session first, falling back only on `NoTranscriptFound` to the first available manual track or generated track, and saves timestamp-free cleaned paragraphs.
 
 ---
 

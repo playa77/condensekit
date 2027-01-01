@@ -1,4 +1,5 @@
 import { LANGUAGES, TARGET_RATIOS, parseWordTarget } from '../helpers.js'
+import { Field } from '../ui.jsx'
 
 export function OperationFields({ draft, onChange, idPrefix }) {
   const operation = draft.operation
@@ -27,8 +28,12 @@ export function OperationFields({ draft, onChange, idPrefix }) {
               </label>
             ))}
           </div>
-          <div className="ck-field">
-            <label htmlFor={`${idPrefix}-word-target`}>Word target (0 = off, or 20–10000)</label>
+          <Field
+            htmlFor={`${idPrefix}-word-target`}
+            label="Word target (0 = off, or 20–10000)"
+            error={parsedWord.error}
+            errorId={`${idPrefix}-word-target-error`}
+          >
             <input
               id={`${idPrefix}-word-target`}
               className="ck-input"
@@ -39,9 +44,10 @@ export function OperationFields({ draft, onChange, idPrefix }) {
               value={draft.wordTarget ?? ''}
               onChange={event => onChange({ wordTarget: event.target.value })}
               placeholder="0"
+              aria-invalid={parsedWord.error ? 'true' : undefined}
+              aria-describedby={parsedWord.error ? `${idPrefix}-word-target-error` : undefined}
             />
-            {parsedWord.error ? <span className="ck-field-hint" data-tone="error">{parsedWord.error}</span> : null}
-          </div>
+          </Field>
           <label className="ck-check-row">
             <input
               type="checkbox"
@@ -54,8 +60,7 @@ export function OperationFields({ draft, onChange, idPrefix }) {
       ) : null}
 
       {operation === 'translate' ? (
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-translate-language`}>Translate to</label>
+        <Field htmlFor={`${idPrefix}-translate-language`} label="Translate to">
           <select
             id={`${idPrefix}-translate-language`}
             className="ck-input"
@@ -68,12 +73,17 @@ export function OperationFields({ draft, onChange, idPrefix }) {
               </option>
             ))}
           </select>
-        </div>
+        </Field>
       ) : null}
 
       {operation === 'research' ? (
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-research-instructions`}>Research instructions *</label>
+        <Field
+          htmlFor={`${idPrefix}-research-instructions`}
+          label="Research instructions"
+          required
+          hint="Deep research requires instructions and an output folder."
+          hintId={`${idPrefix}-research-instructions-hint`}
+        >
           <textarea
             id={`${idPrefix}-research-instructions`}
             className="ck-input ck-textarea"
@@ -81,9 +91,11 @@ export function OperationFields({ draft, onChange, idPrefix }) {
             onChange={event => onChange({ instructions: event.target.value })}
             placeholder="What should the deep research investigate?"
             rows={3}
+            required
+            aria-required="true"
+            aria-describedby={`${idPrefix}-research-instructions-hint`}
           />
-          <span className="ck-field-hint">Deep research requires instructions and an output folder.</span>
-        </div>
+        </Field>
       ) : null}
 
       {operation === 'proofread' ? (

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 
-import { useFocusTrap } from '../focus.js'
 import {
   errorMessage,
+  formatLogEntriesForCopy,
   groupRunItemsByTask,
   isRevealablePath,
   nextTabId,
@@ -13,6 +13,7 @@ import {
   stepLabel,
   taskStatusFromRun
 } from '../helpers.js'
+import { Alert, Button, CopyButton, Dialog, EmptyState, StatusLine } from '../ui.jsx'
 
 const ACTIVITY_TABS = ['runs', 'log']
 const RUN_FILTERS = [
@@ -53,16 +54,18 @@ function RunItem({ item, onRevealPath }) {
           {item.outputs.map(output => (
             <div key={output} className="ck-output-row">
               <span className="ck-output-path">{outputLabel(output)}</span>
+              <CopyButton
+                value={output}
+                label={`Copy output path ${outputLabel(output)}`}
+              />
               {isRevealablePath(output) ? (
-                <button
-                  type="button"
-                  className="ck-btn"
-                  data-size="small"
+                <Button
+                  size="small"
                   aria-label={`Show ${outputLabel(output)} in folder`}
                   onClick={() => onRevealPath(output)}
                 >
                   Show in folder
-                </button>
+                </Button>
               ) : null}
             </div>
           ))}
@@ -71,23 +74,28 @@ function RunItem({ item, onRevealPath }) {
       {item.report_path ? (
         <div className="ck-output-row">
           <span className="ck-output-path">{item.report_path}</span>
+          <CopyButton
+            value={item.report_path}
+            label={`Copy report path ${item.report_path}`}
+          />
           {isRevealablePath(item.report_path) ? (
-            <button
-              type="button"
-              className="ck-btn"
-              data-size="small"
+            <Button
+              size="small"
               aria-label={`Show report ${item.report_path} in folder`}
               onClick={() => onRevealPath(item.report_path)}
             >
               Show report in folder
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}
       {item.summary_excerpt ? (
         <details className="ck-details">
           <summary>Report excerpt</summary>
-          <div className="ck-message">{item.summary_excerpt}</div>
+          <div className="ck-stack">
+            <div className="ck-message">{item.summary_excerpt}</div>
+            <CopyButton value={item.summary_excerpt} label="Copy report excerpt" />
+          </div>
         </details>
       ) : null}
       {item.suggestions?.length ? (
@@ -107,7 +115,7 @@ function RunItem({ item, onRevealPath }) {
 function RunDetails({ run, entries, onRevealPath, defaultOpen = true }) {
   const groups = groupRunItemsByTask(run, entries)
   if (!run?.items?.length) {
-    return <div className="ck-empty">This run has no expanded items yet.</div>
+    return <EmptyState>This run has no expanded items yet.</EmptyState>
   }
   return (
     <div className="ck-run-groups">
@@ -165,7 +173,6 @@ export function ActivityDrawer({
   onRevealPath,
   runBusy
 }) {
-  const trapRef = useFocusTrap(open, onClose)
   const [tab, setTab] = useState('runs')
   const [runFilter, setRunFilter] = useState('all')
   const [selectedRunId, setSelectedRunId] = useState('')
@@ -280,25 +287,7 @@ export function ActivityDrawer({
   const currentStep = current && current.step ? ` · @${stepLabel(current.step)}` : ''
 
   return (
-    <div
-      className="ck-modal-backdrop"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <aside
-        ref={trapRef}
-        className="ck-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ck-activity-title"
-        tabIndex={-1}
-      >
-        <div className="ck-section-head">
-          <h2 id="ck-activity-title" className="ck-section-title">Activity</h2>
-          <button type="button" className="ck-btn" data-size="small" onClick={onClose}>Close</button>
-        </div>
+    <Dialog title="Activity" titleId="ck-activity-title" onClose={onClose}>
         <div className="ck-tabs" role="tablist" aria-label="Activity views">
           {[
             ['runs', 'Runs'],
@@ -330,7 +319,7 @@ export function ActivityDrawer({
           hidden={tab !== 'runs'}
         >
           {!runRows.length ? (
-            <div className="ck-empty">No runs yet. Create and select tasks, then press Run tasks.</div>
+            <EmptyState>No runs yet. Create and select tasks, then press Run tasks.</EmptyState>
           ) : (
             <>
               <div className="ck-row ck-row-between ck-row-wrap">
@@ -352,7 +341,7 @@ export function ActivityDrawer({
               </div>
 
               {!filteredRows.length ? (
-                <div className="ck-empty">No runs match this filter.</div>
+                <EmptyState>No runs match this filter.</EmptyState>
               ) : (
                 <div className="ck-run-history" role="group" aria-label="Runs">
                   {filteredRows.map(row => (
@@ -381,44 +370,40 @@ export function ActivityDrawer({
               )}
 
               {!filteredRows.length ? null : !selectedId ? (
-                <div className="ck-empty">Select a run to inspect its steps.</div>
+                <EmptyState>Select a run to inspect its steps.</EmptyState>
               ) : historyError ? (
-                <div className="ck-alert" role="alert" data-kind="error">{historyError}</div>
+                <Alert kind="error">{historyError}</Alert>
               ) : historyLoading && !selectedRun ? (
-                <p className="ck-muted">Loading run…</p>
+                <StatusLine>Loading run…</StatusLine>
               ) : selectedRun ? (
                 <>
                   <div className="ck-run-header">
                     <div className="ck-row ck-row-between ck-row-wrap">
-                      <div className="ck-status-line" aria-live="polite">
+                      <StatusLine>
                         {selectedProgress.summary}
                         {current
                           ? ` · Running ${operationLabel(current.operation)}${currentStep}${current.source_display ? ` ${current.source_display}` : ''}${selectedProgress.running > 1 ? ` (+${selectedProgress.running - 1} active)` : ''}`
                           : ''}
-                      </div>
+                      </StatusLine>
                       <div className="ck-row ck-row-wrap">
                         {selectedRunning ? (
-                          <button
-                            type="button"
-                            className="ck-btn"
-                            data-size="small"
-                            data-variant="danger"
+                          <Button
+                            size="small"
+                            variant="danger"
                             onClick={() => onCancelRun(selectedRun.id)}
                             disabled={runBusy}
                           >
                             Cancel
-                          </button>
+                          </Button>
                         ) : null}
                         {canRetry ? (
-                          <button
-                            type="button"
-                            className="ck-btn"
-                            data-size="small"
+                          <Button
+                            size="small"
                             onClick={() => onRetryFailed(selectedRun.id)}
                             disabled={runBusy}
                           >
                             Retry failed ({selectedProgress.failed})
-                          </button>
+                          </Button>
                         ) : null}
                       </div>
                     </div>
@@ -435,7 +420,7 @@ export function ActivityDrawer({
                       <span>Cancelled: {selectedProgress.cancelled}</span>
                     </div>
                     {selectedRun.fatal ? (
-                      <div className="ck-alert" role="alert" data-kind="error">{selectedRun.fatal}</div>
+                      <Alert kind="error">{selectedRun.fatal}</Alert>
                     ) : null}
                   </div>
                   <RunDetails
@@ -446,7 +431,7 @@ export function ActivityDrawer({
                   />
                 </>
               ) : (
-                <div className="ck-empty">Could not load this run.</div>
+                <EmptyState>Could not load this run.</EmptyState>
               )}
             </>
           )}
@@ -473,9 +458,15 @@ export function ActivityDrawer({
                 ? `${logs.length} / 500 lines`
                 : `${filteredLogs.length} of ${logs.length} lines`}
             </span>
-            <button type="button" className="ck-btn" data-size="small" onClick={onClearLogs} disabled={!logs.length}>
+            <CopyButton
+              value={formatLogEntriesForCopy(filteredLogs)}
+              label={logQuery.trim() ? 'Copy filtered log' : 'Copy log'}
+              copiedLabel="Copied"
+              disabled={!filteredLogs.length}
+            />
+            <Button size="small" onClick={onClearLogs} disabled={!logs.length}>
               Clear local
-            </button>
+            </Button>
           </div>
           <div className="ck-log" role="log" aria-label="Activity log">
             {!logs.length ? (
@@ -493,7 +484,6 @@ export function ActivityDrawer({
             )}
           </div>
         </div>
-      </aside>
-    </div>
+    </Dialog>
   )
 }

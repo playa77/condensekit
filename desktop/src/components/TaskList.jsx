@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { runProgress, taskStatusFromRun } from '../helpers.js'
+import { Button, EmptyState } from '../ui.jsx'
 import { TaskRow } from './TaskRow.jsx'
 
 export function TaskList({
@@ -79,29 +80,23 @@ export function TaskList({
             Parallel LLM processing
           </label>
           {runRunning ? (
-            <button
-              type="button"
-              className="ck-btn"
-              data-variant="danger"
+            <Button
+              variant="danger"
               onClick={onCancelRun}
               disabled={runBusy}
             >
               Cancel current run
-            </button>
+            </Button>
           ) : null}
-          <button
-            type="button"
-            className="ck-btn"
+          <Button
             onClick={onClearQueue}
             disabled={!entries.length || runBusy || clearBusy || clearOpen}
           >
             {clearBusy ? 'Clearing…' : 'Clear queue'}
-          </button>
+          </Button>
           {runRunning ? null : (
-            <button
-              type="button"
-              className="ck-btn"
-              data-variant="primary"
+            <Button
+              variant="primary"
               onClick={onRun}
               disabled={!selectedCount || runBusy}
               title={selectedCount ? undefined : 'Select at least one task to run'}
@@ -111,7 +106,7 @@ export function TaskList({
                 : selectedCount
                   ? `Run ${selectedCount} task${selectedCount === 1 ? '' : 's'}`
                   : 'Run tasks'}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -126,19 +121,17 @@ export function TaskList({
                 : ''}
             </span>
             <div className="ck-row ck-row-wrap">
-              <button type="button" className="ck-btn" data-size="small" onClick={onOpenActivity}>
+              <Button size="small" onClick={onOpenActivity}>
                 Open activity
-              </button>
-              <button
-                type="button"
-                className="ck-btn"
-                data-size="small"
-                data-variant="danger"
+              </Button>
+              <Button
+                size="small"
+                variant="danger"
                 onClick={onCancelRun}
                 disabled={runBusy}
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
           <progress
@@ -151,12 +144,11 @@ export function TaskList({
       ) : null}
 
       {entries.length === 0 ? (
-        <div className="ck-empty ck-empty-state">
-          <h3 className="ck-subhead">Nothing to process yet</h3>
+        <EmptyState className="ck-empty-state" title="Nothing to process yet">
           <p className="ck-muted">
             Use the Add to tasks toolbar above to add files, a folder, a web page, or YouTube.
           </p>
-        </div>
+        </EmptyState>
       ) : (
         <div className="ck-task-list" role="list" aria-label="Tasks">
           {entries.map((entry, index) => (
@@ -190,18 +182,16 @@ export function TaskList({
       {selectedEntries.length > 1 ? (
         <div className="ck-bulk-bar" role="region" aria-label="Selected task actions">
           <span>{selectedEntries.length} selected</span>
-          <button type="button" className="ck-btn" data-size="small" onClick={onBulkDestination}>
+          <Button size="small" onClick={onBulkDestination}>
             Set output folder…
-          </button>
-          <button
-            type="button"
-            className="ck-btn"
-            data-size="small"
-            data-variant="danger"
+          </Button>
+          <Button
+            size="small"
+            variant="danger"
             onClick={onRemoveSelected}
           >
             Remove
-          </button>
+          </Button>
         </div>
       ) : null}
     </section>

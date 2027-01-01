@@ -17,6 +17,7 @@ import {
   draftFromSettings,
   errorMessage,
   formatEntryTargets,
+  formatLogEntriesForCopy,
   groupRunItemsByTask,
   isEligibleSourceFile,
   joinFolderPath,
@@ -32,6 +33,7 @@ import {
   quickStatusLabel,
   resolvedDestinationLabel,
   runProgress,
+  selectionSlices,
   sourceLabel,
   summarizeSources,
   tabTrapTarget,
@@ -615,6 +617,43 @@ test('resolved destination label resolves default local destinations', () => {
     }),
     ''
   )
+})
+
+test('selection slices clamp reversed and out-of-range offsets', () => {
+  assert.deepEqual(selectionSlices('abcdef', 2, 5), {
+    before: 'ab',
+    selected: 'cde',
+    after: 'f',
+    start: 2,
+    end: 5
+  })
+  assert.deepEqual(selectionSlices('abcdef', 5, 2), {
+    before: 'ab',
+    selected: 'cde',
+    after: 'f',
+    start: 2,
+    end: 5
+  })
+  assert.deepEqual(selectionSlices('abc', -5, 99), {
+    before: '',
+    selected: 'abc',
+    after: '',
+    start: 0,
+    end: 3
+  })
+  assert.equal(selectionSlices('abc', 2, 2).selected, '')
+})
+
+test('log copy formatting keeps timestamps, status and message text', () => {
+  assert.equal(
+    formatLogEntriesForCopy([
+      { time: '2026-12-31 10:00:00', status: 'OK', text: 'done' },
+      { level: 'ERROR', text: 'failed' },
+      { text: '' }
+    ]),
+    '2026-12-31 10:00:00 OK done\nERROR failed\nINFO'
+  )
+  assert.equal(formatLogEntriesForCopy(null), '')
 })
 
 test('tab helpers cycle, wrap and trap keyboard focus', () => {

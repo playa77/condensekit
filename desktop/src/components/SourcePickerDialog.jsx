@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { useFocusTrap } from '../focus.js'
+import { Alert, Button, Dialog, Field, StatusLine } from '../ui.jsx'
 import {
   buildBatchEntry,
   errorMessage,
@@ -22,7 +22,6 @@ export function SourcePickerDialog({
   onRememberFolder
 }) {
   const isFiles = mode === 'files'
-  const trapRef = useFocusTrap(true, onClose)
   const [folders, setFolders] = useState([])
   const [browseFolderId, setBrowseFolderId] = useState('')
   const [listings, setListings] = useState({})
@@ -221,37 +220,18 @@ export function SourcePickerDialog({
     : 'Add folder'
 
   return (
-    <div
-      className="ck-modal-backdrop"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <div
-        ref={trapRef}
-        className="ck-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ck-source-dialog-title"
-        aria-busy={busy ? 'true' : undefined}
-        tabIndex={-1}
-      >
-        <div className="ck-modal-head">
-          <h2 id="ck-source-dialog-title">{title}</h2>
-          <button type="button" className="ck-btn" data-size="small" onClick={onClose}>Close</button>
-        </div>
-        {error ? <div className="ck-alert" role="alert" data-kind="error">{error}</div> : null}
+    <Dialog title={title} titleId="ck-source-dialog-title" busy={busy} onClose={onClose}>
+        {error ? <Alert kind="error">{error}</Alert> : null}
         <p className="ck-muted">
           {isFiles
             ? 'Choose a folder, then select eligible top-level files. Only top-level files are listed.'
             : 'Choose a folder to process its matching top-level files when the run starts.'}
         </p>
         <div className="ck-row ck-row-wrap">
-          <button type="button" className="ck-btn" onClick={() => void chooseFolder()}>Choose source folder…</button>
-          <button type="button" className="ck-btn" onClick={() => void loadFolders()} disabled={loadingFolders}>
+          <Button onClick={() => void chooseFolder()}>Choose source folder…</Button>
+          <Button onClick={() => void loadFolders()} disabled={loadingFolders}>
             {loadingFolders ? 'Loading…' : 'Refresh folders'}
-          </button>
+          </Button>
         </div>
         {folders.length === 0 ? (
           <p className="ck-muted">No folders yet. Choose a folder first.</p>
@@ -268,10 +248,8 @@ export function SourcePickerDialog({
                   <span className="ck-mono ck-muted">{folder.path}</span>
                 </div>
                 <div className="ck-row ck-row-wrap">
-                  <button
-                    type="button"
-                    className="ck-btn"
-                    data-size="small"
+                  <Button
+                    size="small"
                     onClick={() => {
                       setBrowseFolderId(folder.id)
                       setCheckedPaths([])
@@ -279,16 +257,14 @@ export function SourcePickerDialog({
                     }}
                   >
                     Browse
-                  </button>
+                  </Button>
                   {ctx.files && typeof ctx.files.release === 'function' ? (
-                    <button
-                      type="button"
-                      className="ck-btn"
-                      data-size="small"
+                    <Button
+                      size="small"
                       onClick={() => void removeAccess(folder)}
                     >
                       Remove access
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </div>
@@ -300,21 +276,19 @@ export function SourcePickerDialog({
           <div className="ck-subcard">
             <div className="ck-row ck-row-between ck-row-wrap">
               <span className="ck-subhead">Files in {activeFolder.name} (top level)</span>
-              <button
-                type="button"
-                className="ck-btn"
-                data-size="small"
+              <Button
+                size="small"
                 onClick={() => void loadFolder(activeFolder)}
                 disabled={Boolean(activeListing?.loading)}
               >
                 {activeListing?.loading ? 'Loading…' : 'Refresh listing'}
-              </button>
+              </Button>
             </div>
             {activeListing?.error ? (
-              <div className="ck-alert" role="alert" data-kind="error">{activeListing.error}</div>
+              <Alert kind="error">{activeListing.error}</Alert>
             ) : null}
             {activeListing?.loading ? (
-              <p className="ck-muted" role="status">Listing folder…</p>
+              <StatusLine>Listing folder…</StatusLine>
             ) : eligibleFiles.length === 0 ? (
               <p className="ck-muted">No eligible top-level source files found.</p>
             ) : isFiles ? (
@@ -351,24 +325,20 @@ export function SourcePickerDialog({
             ) : null}
             {isFiles ? (
               <div className="ck-row ck-row-wrap">
-                <button
-                  type="button"
-                  className="ck-btn"
-                  data-size="small"
+                <Button
+                  size="small"
                   onClick={() => setCheckedPaths(eligibleFiles.map(file => file.path))}
                   disabled={!eligibleFiles.length}
                 >
                   Select all
-                </button>
-                <button
-                  type="button"
-                  className="ck-btn"
-                  data-size="small"
+                </Button>
+                <Button
+                  size="small"
                   onClick={() => setCheckedPaths([])}
                   disabled={!checkedPaths.length}
                 >
                   Clear selection
-                </button>
+                </Button>
               </div>
             ) : (
               <p className="ck-field-hint">
@@ -390,23 +360,18 @@ export function SourcePickerDialog({
           destinationEmptyText="Save beside the source"
         />
 
-        {busy ? (
-          <div className="ck-status-line" role="status" aria-live="polite">Adding task…</div>
-        ) : null}
+        {busy ? <StatusLine>Adding task…</StatusLine> : null}
         <div className="ck-row ck-row-wrap">
-          <button
-            type="button"
-            className="ck-btn"
-            data-variant="primary"
+          <Button
+            variant="primary"
             onClick={() => void submit()}
             disabled={busy}
           >
             {busy ? 'Adding…' : submitLabel}
-          </button>
-          <button type="button" className="ck-btn" onClick={onClose} disabled={busy}>Cancel</button>
+          </Button>
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -419,7 +384,6 @@ export function WebSourceDialog({
   onPersistSetting
 }) {
   const isYouTube = kind === 'youtube'
-  const trapRef = useFocusTrap(true, onClose)
   const [urlText, setUrlText] = useState(() =>
     isYouTube ? String(settings?.last_youtube_url || '') : String(settings?.last_web_url || '')
   )
@@ -475,31 +439,19 @@ export function WebSourceDialog({
   }
 
   return (
-    <div
-      className="ck-modal-backdrop"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <div
-        ref={trapRef}
-        className="ck-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ck-web-dialog-title"
-        aria-busy={busy ? 'true' : undefined}
-        tabIndex={-1}
-      >
-        <div className="ck-modal-head">
-          <h2 id="ck-web-dialog-title">{isYouTube ? 'Add YouTube' : 'Add web page'}</h2>
-          <button type="button" className="ck-btn" data-size="small" onClick={onClose}>Close</button>
-        </div>
-        {error ? <div className="ck-alert" role="alert" data-kind="error">{error}</div> : null}
-        <div className="ck-field">
-          <label htmlFor="ck-web-dialog-urls">
-            {isYouTube ? 'YouTube URLs or video IDs' : 'Web URLs'}
-          </label>
+    <Dialog title={isYouTube ? 'Add YouTube' : 'Add web page'} titleId="ck-web-dialog-title" busy={busy} onClose={onClose}>
+        {error ? <Alert kind="error">{error}</Alert> : null}
+        <Field
+          htmlFor="ck-web-dialog-urls"
+          label={isYouTube ? 'YouTube URLs or video IDs' : 'Web URLs'}
+          hint={
+            <>
+              {count} valid {isYouTube ? 'YouTube input' : 'URL'}{count === 1 ? '' : 's'}
+              {invalid.length ? ` · invalid: ${invalid.join(', ')}` : ''}
+            </>
+          }
+          hintId="ck-web-dialog-urls-hint"
+        >
           <textarea
             id="ck-web-dialog-urls"
             className="ck-input ck-textarea"
@@ -508,12 +460,9 @@ export function WebSourceDialog({
             onBlur={() => onPersistSetting?.(isYouTube ? { last_youtube_url: urlText } : { last_web_url: urlText })}
             placeholder={isYouTube ? 'https://www.youtube.com/watch?v=… or 11-character ID' : 'https://example.com/article'}
             rows={3}
+            aria-describedby="ck-web-dialog-urls-hint"
           />
-          <span className="ck-field-hint">
-            {count} valid {isYouTube ? 'YouTube input' : 'URL'}{count === 1 ? '' : 's'}
-            {invalid.length ? ` · invalid: ${invalid.join(', ')}` : ''}
-          </span>
-        </div>
+        </Field>
         <TaskOptionsFields
           idPrefix="ck-web-dialog"
           draft={draft}
@@ -524,16 +473,13 @@ export function WebSourceDialog({
           destinationHint="Web and YouTube jobs need a folder for captures and results."
           destinationEmptyText="No folder chosen yet."
         />
-        {busy ? (
-          <div className="ck-status-line" role="status" aria-live="polite">Adding task…</div>
-        ) : null}
+        {busy ? <StatusLine>Adding task…</StatusLine> : null}
         <div className="ck-row ck-row-wrap">
-          <button type="button" className="ck-btn" data-variant="primary" onClick={() => void add()} disabled={busy}>
+          <Button variant="primary" onClick={() => void add()} disabled={busy}>
             {busy ? 'Adding…' : 'Add task'}
-          </button>
-          <button type="button" className="ck-btn" onClick={onClose} disabled={busy}>Cancel</button>
+          </Button>
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

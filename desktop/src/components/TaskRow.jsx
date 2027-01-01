@@ -7,6 +7,8 @@ import {
   taskSourceDetail,
   taskSourceTitle
 } from '../helpers.js'
+import { ArrowDownIcon, ArrowUpIcon, GripIcon } from '../icons.jsx'
+import { Button, IconButton } from '../ui.jsx'
 
 export function TaskRow({
   entry,
@@ -62,7 +64,7 @@ export function TaskRow({
         />
       </div>
       <div className="ck-drag-handle" aria-hidden="true" title="Drag to reorder">
-        ⠿
+        <GripIcon />
       </div>
       <button
         type="button"
@@ -92,53 +94,43 @@ export function TaskRow({
         ) : null}
       </div>
       <div className="ck-task-actions">
-        <button
-          type="button"
-          className="ck-icon-btn"
-          aria-label={`Move ${title} up`}
+        <IconButton
+          label={`Move ${title} up`}
           onClick={() => onMove(entry.id, 'up')}
           disabled={index === 0}
         >
-          ↑
-        </button>
-        <button
-          type="button"
-          className="ck-icon-btn"
-          aria-label={`Move ${title} down`}
+          <ArrowUpIcon />
+        </IconButton>
+        <IconButton
+          label={`Move ${title} down`}
           onClick={() => onMove(entry.id, 'down')}
           disabled={index === total - 1}
         >
-          ↓
-        </button>
+          <ArrowDownIcon />
+        </IconButton>
         {firstOutput ? (
-          <button
-            type="button"
-            className="ck-btn"
-            data-size="small"
+          <Button
+            size="small"
             onClick={() => onRevealPath(firstOutput)}
           >
             Show in folder
-          </button>
+          </Button>
         ) : null}
         {canRetry ? (
-          <button
-            type="button"
-            className="ck-btn"
-            data-size="small"
+          <Button
+            size="small"
             onClick={() => onRetryFailed(runId)}
           >
             Retry failed
-          </button>
+          </Button>
         ) : null}
-        <button
-          type="button"
-          className="ck-btn"
-          data-size="small"
-          data-variant="danger"
+        <Button
+          size="small"
+          variant="danger"
           onClick={() => onRemove(entry.id)}
         >
           Remove
-        </button>
+        </Button>
       </div>
     </article>
   )

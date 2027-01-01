@@ -13,6 +13,8 @@ import {
   sourceKey,
   sourceLabel
 } from '../helpers.js'
+import { CloseIcon } from '../icons.jsx'
+import { Alert, Button, EmptyState, Field, IconButton } from '../ui.jsx'
 import { OperationFields } from './OperationFields.jsx'
 
 export function TaskInspector({
@@ -64,7 +66,7 @@ export function TaskInspector({
     return (
       <aside className="ck-section ck-inspector" aria-labelledby="ck-inspector-title">
         <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
-        <div className="ck-empty">Select a task to edit its settings, or use an Add button to create one.</div>
+        <EmptyState>Select a task to edit its settings, or use an Add button to create one.</EmptyState>
       </aside>
     )
   }
@@ -104,9 +106,16 @@ export function TaskInspector({
           <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
           <span className="ck-chip">{selectionCount} selected</span>
         </div>
-        {bulkError ? <div className="ck-alert" role="alert" data-kind="error">{bulkError}</div> : null}
-        <div className="ck-field">
-          <label htmlFor="ck-bulk-operation">Apply operation</label>
+        {bulkError ? <Alert kind="error">{bulkError}</Alert> : null}
+        <Field
+          htmlFor="ck-bulk-operation"
+          label="Apply operation"
+          hint={
+            validBulkOps.length
+              ? 'Operation apply is available only when valid for every selected task.'
+              : 'No operation is valid for every selected task with their current sources and folders.'
+          }
+        >
           <select
             id="ck-bulk-operation"
             className="ck-input"
@@ -119,39 +128,28 @@ export function TaskInspector({
               <option key={op.id} value={op.id}>{op.label}</option>
             ))}
           </select>
-          <span className="ck-field-hint">
-            {validBulkOps.length
-              ? 'Operation apply is available only when valid for every selected task.'
-              : 'No operation is valid for every selected task with their current sources and folders.'}
-          </span>
-        </div>
+        </Field>
         <div className="ck-row ck-row-wrap">
-          <button
-            type="button"
-            className="ck-btn"
-            data-variant="primary"
+          <Button
+            variant="primary"
             onClick={() => void applyBulkOperation()}
             disabled={!bulkOperation || bulkBusy}
           >
             {bulkBusy ? 'Applying…' : `Apply ${bulkOperation ? operationLabel(bulkOperation) : 'operation'}`}
-          </button>
-          <button
-            type="button"
-            className="ck-btn"
+          </Button>
+          <Button
             onClick={() => void chooseBulkDestination()}
             disabled={bulkBusy}
           >
             Set output folder…
-          </button>
-          <button
-            type="button"
-            className="ck-btn"
-            data-variant="danger"
+          </Button>
+          <Button
+            variant="danger"
             onClick={() => void onRemoveSelected()}
             disabled={bulkBusy}
           >
             Remove tasks
-          </button>
+          </Button>
         </div>
       </aside>
     )
@@ -161,7 +159,7 @@ export function TaskInspector({
     return (
       <aside className="ck-section ck-inspector" aria-labelledby="ck-inspector-title">
         <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
-        <div className="ck-empty">This task is no longer in the list.</div>
+        <EmptyState>This task is no longer in the list.</EmptyState>
       </aside>
     )
   }
@@ -228,33 +226,30 @@ export function TaskInspector({
         <h2 id="ck-inspector-title" className="ck-section-title">Task settings</h2>
         <span className="ck-chip">{selectedEntries.length} selected</span>
       </div>
-      {error ? <div className="ck-alert" role="alert" data-kind="error">{error}</div> : null}
-      {status ? <div className="ck-alert" role="status" data-kind="ok">{status}</div> : null}
+      {error ? <Alert kind="error">{error}</Alert> : null}
+      {status ? <Alert kind="ok" role="status">{status}</Alert> : null}
 
-      <div className="ck-field">
-        <span className="ck-label">Sources ({draft.sources.length})</span>
+      <Field label={`Sources (${draft.sources.length})`}>
         <div className="ck-source-list">
           {draft.sources.map(source => (
             <div key={sourceKey(source)} className="ck-source-row">
               <span className="ck-source-text" title={source.path || source.url || source.ref || sourceLabel(source)}>
                 {sourceLabel(source)}
               </span>
-              <button
-                type="button"
+              <IconButton
                 className="ck-x"
-                aria-label={`Remove source ${sourceLabel(source)}`}
+                label={`Remove source ${sourceLabel(source)}`}
                 disabled={draft.sources.length <= 1}
                 onClick={() => update({ sources: draft.sources.filter(item => sourceKey(item) !== sourceKey(source)) })}
               >
-                ×
-              </button>
+                <CloseIcon />
+              </IconButton>
             </div>
           ))}
         </div>
-      </div>
+      </Field>
 
-      <div className="ck-field">
-        <label htmlFor="ck-inspector-operation">Operation</label>
+      <Field htmlFor="ck-inspector-operation" label="Operation">
         <select
           id="ck-inspector-operation"
           className="ck-input"
@@ -265,20 +260,19 @@ export function TaskInspector({
             <option key={op.id} value={op.id}>{op.label}</option>
           ))}
         </select>
-      </div>
+      </Field>
 
       <OperationFields draft={draft} onChange={update} idPrefix="ck-inspector" />
 
-      <div className="ck-field">
-        <span className="ck-label">Save results in</span>
+      <Field label="Save results in">
         <div className="ck-row ck-row-wrap">
-          <button type="button" className="ck-btn" onClick={() => void chooseDestination()}>
+          <Button onClick={() => void chooseDestination()}>
             {draft.destination ? 'Change folder…' : 'Choose folder…'}
-          </button>
+          </Button>
           {draft.destination && localOnly ? (
-            <button type="button" className="ck-btn" data-size="small" onClick={() => update({ destination: '' })}>
+            <Button size="small" onClick={() => update({ destination: '' })}>
               Use source folder
-            </button>
+            </Button>
           ) : null}
         </div>
         <span className="ck-mono ck-muted" aria-live="polite">
@@ -290,31 +284,27 @@ export function TaskInspector({
         <span className="ck-field-hint">
           Local files and folders without a folder write beside the source. Required for web/YouTube captures and deep research.
         </span>
-      </div>
+      </Field>
 
       {validationError ? (
         <div className="ck-field-hint" data-tone="error" role="status">{validationError}</div>
       ) : null}
 
       <div className="ck-row ck-row-wrap">
-        <button
-          type="button"
-          className="ck-btn"
-          data-variant="primary"
+        <Button
+          variant="primary"
           onClick={() => void apply()}
           disabled={saving}
         >
           {saving ? 'Saving…' : 'Apply changes'}
-        </button>
-        <button
-          type="button"
-          className="ck-btn"
-          data-variant="danger"
+        </Button>
+        <Button
+          variant="danger"
           onClick={() => void onRemove(entry.id)}
           disabled={saving}
         >
           Remove task
-        </button>
+        </Button>
       </div>
     </aside>
   )

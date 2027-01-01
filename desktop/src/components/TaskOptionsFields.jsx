@@ -1,4 +1,5 @@
 import { OPERATIONS, operationLabel } from '../helpers.js'
+import { Button, Field } from '../ui.jsx'
 import { OperationFields } from './OperationFields.jsx'
 
 export function newTaskDraft() {
@@ -38,8 +39,7 @@ export function TaskOptionsFields({
 
   return (
     <div className="ck-stack">
-      <div className="ck-field">
-        <label htmlFor={`${idPrefix}-operation`}>Operation</label>
+      <Field htmlFor={`${idPrefix}-operation`} label="Operation">
         <select
           id={`${idPrefix}-operation`}
           className="ck-input"
@@ -50,27 +50,28 @@ export function TaskOptionsFields({
             <option key={op.id} value={op.id}>{operationLabel(op.id)}</option>
           ))}
         </select>
-      </div>
+      </Field>
       <OperationFields draft={draft} onChange={onChange} idPrefix={idPrefix} />
-      <div className="ck-field">
-        <span className="ck-label">
-          Save results in{destinationRequired ? ' *' : ''}
-        </span>
+      <Field
+        label="Save results in"
+        required={destinationRequired}
+        hint={destinationHint}
+        hintId={`${idPrefix}-destination-hint`}
+      >
         <div className="ck-row ck-row-wrap">
-          <button type="button" className="ck-btn" onClick={() => void onChooseDestination()}>
+          <Button onClick={() => void onChooseDestination()}>
             {destination ? 'Change folder…' : 'Choose folder…'}
-          </button>
+          </Button>
           {destination && onClearDestination ? (
-            <button type="button" className="ck-btn" data-size="small" onClick={onClearDestination}>
+            <Button size="small" onClick={onClearDestination}>
               Clear folder
-            </button>
+            </Button>
           ) : null}
         </div>
         <span className="ck-mono ck-muted" aria-live="polite">
           {destination || destinationEmptyText}
         </span>
-        {destinationHint ? <span className="ck-field-hint">{destinationHint}</span> : null}
-      </div>
+      </Field>
     </div>
   )
 }

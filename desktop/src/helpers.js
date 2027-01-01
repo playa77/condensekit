@@ -634,6 +634,37 @@ export function errorMessage(error) {
   return parseApiError(error).message
 }
 
+export function formatLogEntriesForCopy(lines) {
+  return (Array.isArray(lines) ? lines : [])
+    .map(line => {
+      const time = String(line?.time || '')
+      const status = String(line?.status || line?.level || 'INFO')
+      const text = String(line?.text || '')
+      return `${time}${time ? ' ' : ''}${status}${text ? ` ${text}` : ''}`
+    })
+    .join('\n')
+}
+
+export function selectionSlices(value, start, end) {
+  const text = String(value ?? '')
+  const length = text.length
+  const clamp = number => {
+    if (!Number.isFinite(number)) return 0
+    return Math.max(0, Math.min(length, Math.trunc(number)))
+  }
+  const first = clamp(start)
+  const second = clamp(end)
+  const from = Math.min(first, second)
+  const to = Math.max(first, second)
+  return {
+    before: text.slice(0, from),
+    selected: text.slice(from, to),
+    after: text.slice(to),
+    start: from,
+    end: to
+  }
+}
+
 export function mergeLogEntries(existing, incoming, cursor = 0, cap = 500) {
   const base = Array.isArray(existing) ? existing : []
   const known = new Set(base.map(line => line && line.seq))

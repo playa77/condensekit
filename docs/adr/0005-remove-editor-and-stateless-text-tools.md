@@ -92,6 +92,8 @@ the empty task list repeated the toolbar's add buttons.
 - Selected text in Text tools text boxes keeps a theme-based selection
   highlight overlay visible while the native right-click context menu is open,
   because the host context menu takes focus and hides the textarea's native
-  selection highlight.
+  selection highlight. [ADR 0008](0008-ui-consistency-and-selection-preservation.md)
+  generalizes this behavior to every plugin text surface and replaces the
+  Text-tools-only overlay.
 - Historical runs with retired sources or outputs remain readable as generic
   history without offering the removed working-document feature.

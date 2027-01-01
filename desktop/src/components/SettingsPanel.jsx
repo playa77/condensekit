@@ -7,7 +7,8 @@ import {
   draftFromSettings,
   errorMessage
 } from '../helpers.js'
-import { useFocusTrap } from '../focus.js'
+import { SelectionHighlight } from '../selection.jsx'
+import { Alert, Button, Dialog, Field, StatusLine } from '../ui.jsx'
 
 export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headingId, dialog = false }) {
   const [draft, setDraft] = useState(() => draftFromSettings(initialSettings))
@@ -15,7 +16,6 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
   const generated = useRef(false)
-  const trapRef = useFocusTrap(dialog, onClose)
   const hostModel = initialSettings?.host_model || null
   const hostModelAvailable = Boolean(hostModel?.available)
   const effectiveProvider = initialSettings?.effective_provider || null
@@ -88,32 +88,14 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
 
   const body = (
     <>
-      <div className="ck-section-head">
-        <h2 id={headingId} className="ck-section-title">
-          Settings
-        </h2>
-        {onClose ? (
-          <button type="button" className="ck-btn" data-size="small" onClick={onClose}>
-            Close
-          </button>
-        ) : null}
-      </div>
-      {error ? (
-        <div className="ck-alert" role="alert" data-kind="error">
-          {error}
-        </div>
-      ) : null}
-      {status ? (
-        <div className="ck-alert" role="status" data-kind="ok">
-          {status}
-        </div>
-      ) : null}
+      {error ? <Alert kind="error">{error}</Alert> : null}
+      {status ? <Alert kind="ok" role="status">{status}</Alert> : null}
       <p className="ck-muted">
         Settings are stored in Hermes plugin settings. Provider and Exa keys are write-only and stored in
         the active Hermes profile's secret storage.
       </p>
       {effectiveProvider ? (
-        <div className="ck-alert" data-kind={effectiveProvider.source === 'hermes' ? 'ok' : undefined} role="status">
+        <Alert kind={effectiveProvider.source === 'hermes' ? 'ok' : undefined} role="status">
           <strong>Current inference provider: {effectiveProvider.label}</strong>
           <span>
             {effectiveProvider.model ? `${effectiveProvider.model} · ` : ''}
@@ -123,9 +105,9 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                 ? 'CondenseKit provider override key is active.'
                 : 'Configure a Hermes model provider or a CondenseKit override key.'}
           </span>
-        </div>
+        </Alert>
       ) : hostModelAvailable ? (
-        <div className="ck-alert" data-kind={initialSettings?.using_host_model ? 'ok' : undefined} role="status">
+        <Alert kind={initialSettings?.using_host_model ? 'ok' : undefined} role="status">
           <strong>
             {initialSettings?.using_host_model ? 'Using Hermes model provider' : 'Hermes model provider available'}
           </strong>
@@ -134,16 +116,28 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             {hostModel.model ? ` · ${hostModel.model}` : ''}. Model work uses this provider unless a CondenseKit
             provider override key is stored below.
           </span>
-        </div>
+        </Alert>
       ) : null}
       <div className="ck-settings-grid">
-        <div className="ck-field ck-settings-wide">
-          <label htmlFor={`${idPrefix}-active-provider`}>Inference provider</label>
+        <Field
+          htmlFor={`${idPrefix}-active-provider`}
+          label="Inference provider"
+          className="ck-settings-wide"
+          hint={
+            draft.inherit_provider && hostModelAvailable
+              ? 'Model work follows Hermes’ active provider. Storing an override key below switches to that CondenseKit provider.'
+              : hostModelAvailable
+                ? 'CondenseKit uses this provider only when its override key is stored; otherwise Hermes’ active provider is inherited.'
+                : 'Select the provider whose stored key CondenseKit should use.'
+          }
+          hintId={`${idPrefix}-active-provider-hint`}
+        >
           <select
             id={`${idPrefix}-active-provider`}
             className="ck-input"
             value={providerSelectValue}
             onChange={event => selectProvider(event.target.value)}
+            aria-describedby={`${idPrefix}-active-provider-hint`}
           >
             {hostModelAvailable ? (
               <option value="inherit">
@@ -157,14 +151,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               </option>
             ))}
           </select>
-          <span className="ck-field-hint">
-            {draft.inherit_provider && hostModelAvailable
-              ? 'Model work follows Hermes’ active provider. Storing an override key below switches to that CondenseKit provider.'
-              : hostModelAvailable
-                ? 'CondenseKit uses this provider only when its override key is stored; otherwise Hermes’ active provider is inherited.'
-                : 'Select the provider whose stored key CondenseKit should use.'}
-          </span>
-        </div>
+        </Field>
 
         {PROVIDER_IDS.map(id => {
           const profile = draft.providers[id]
@@ -190,8 +177,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               <legend>
                 {profile.label || id} {roleLabel}
               </legend>
-              <div className="ck-field">
-                <label htmlFor={`${idPrefix}-${id}-label`}>Label</label>
+              <Field htmlFor={`${idPrefix}-${id}-label`} label="Label">
                 <input
                   id={`${idPrefix}-${id}-label`}
                   className="ck-input"
@@ -199,9 +185,8 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                   value={profile.label}
                   onChange={event => updateProvider(id, { label: event.target.value })}
                 />
-              </div>
-              <div className="ck-field">
-                <label htmlFor={`${idPrefix}-${id}-base-url`}>Base URL</label>
+              </Field>
+              <Field htmlFor={`${idPrefix}-${id}-base-url`} label="Base URL">
                 <input
                   id={`${idPrefix}-${id}-base-url`}
                   className="ck-input ck-mono"
@@ -210,9 +195,17 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                   onChange={event => updateProvider(id, { base_url: event.target.value })}
                   spellCheck={false}
                 />
-              </div>
-              <div className="ck-field">
-                <label htmlFor={`${idPrefix}-${id}-model`}>Model ID</label>
+              </Field>
+              <Field
+                htmlFor={`${idPrefix}-${id}-model`}
+                label="Model ID"
+                hint={
+                  id === 'openrouter'
+                    ? 'Vendor-prefixed with a slash, e.g. vendor/model.'
+                    : 'Bare model identifier without a slash.'
+                }
+                hintId={`${idPrefix}-${id}-model-hint`}
+              >
                 <input
                   id={`${idPrefix}-${id}-model`}
                   className="ck-input ck-mono"
@@ -220,13 +213,21 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                   value={profile.model_id}
                   onChange={event => updateProvider(id, { model_id: event.target.value })}
                   spellCheck={false}
+                  aria-describedby={`${idPrefix}-${id}-model-hint`}
                 />
-                <span className="ck-field-hint">
-                  {id === 'openrouter' ? 'Vendor-prefixed with a slash, e.g. vendor/model.' : 'Bare model identifier without a slash.'}
-                </span>
-              </div>
-              <div className="ck-field">
-                <label htmlFor={`${idPrefix}-${id}-key`}>API key (write-only)</label>
+              </Field>
+              <Field
+                htmlFor={`${idPrefix}-${id}-key`}
+                label="API key (write-only)"
+                hint={
+                  profile.clear_api_key
+                    ? 'Stored key will be cleared on save.'
+                    : profile.api_key_present
+                      ? `Stored: ${profile.api_key_masked || 'present'}`
+                      : missingKeyHint
+                }
+                hintId={keyStatusId}
+              >
                 <input
                   id={`${idPrefix}-${id}-key`}
                   className="ck-input ck-mono"
@@ -249,14 +250,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
                   }
                   aria-describedby={keyStatusId}
                 />
-                <span id={keyStatusId} className="ck-field-hint">
-                  {profile.clear_api_key
-                    ? 'Stored key will be cleared on save.'
-                    : profile.api_key_present
-                      ? `Stored: ${profile.api_key_masked || 'present'}`
-                      : missingKeyHint}
-                </span>
-              </div>
+              </Field>
               <div className="ck-row ck-row-wrap">
                 <label className="ck-check-row">
                   <input
@@ -277,8 +271,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
           )
         })}
 
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-context`}>Context window (tokens)</label>
+        <Field htmlFor={`${idPrefix}-context`} label="Context window (tokens)">
           <input
             id={`${idPrefix}-context`}
             className="ck-input"
@@ -289,9 +282,8 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             value={draft.context_window_tokens}
             onChange={event => setDraft(prev => ({ ...prev, context_window_tokens: event.target.value }))}
           />
-        </div>
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-tolerance`}>Ratio tolerance (%)</label>
+        </Field>
+        <Field htmlFor={`${idPrefix}-tolerance`} label="Ratio tolerance (%)">
           <input
             id={`${idPrefix}-tolerance`}
             className="ck-input"
@@ -302,9 +294,8 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             value={draft.ratio_tolerance_pct}
             onChange={event => setDraft(prev => ({ ...prev, ratio_tolerance_pct: event.target.value }))}
           />
-        </div>
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-retries`}>Max ratio retries</label>
+        </Field>
+        <Field htmlFor={`${idPrefix}-retries`} label="Max ratio retries">
           <input
             id={`${idPrefix}-retries`}
             className="ck-input"
@@ -315,9 +306,8 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             value={draft.max_ratio_retries}
             onChange={event => setDraft(prev => ({ ...prev, max_ratio_retries: event.target.value }))}
           />
-        </div>
-        <div className="ck-field">
-          <label htmlFor={`${idPrefix}-timeout`}>Request timeout (seconds)</label>
+        </Field>
+        <Field htmlFor={`${idPrefix}-timeout`} label="Request timeout (seconds)">
           <input
             id={`${idPrefix}-timeout`}
             className="ck-input"
@@ -328,9 +318,14 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             value={draft.request_timeout_sec}
             onChange={event => setDraft(prev => ({ ...prev, request_timeout_sec: event.target.value }))}
           />
-        </div>
-        <div className="ck-field ck-settings-wide">
-          <label htmlFor={`${idPrefix}-hermes`}>Hermes command</label>
+        </Field>
+        <Field
+          htmlFor={`${idPrefix}-hermes`}
+          label="Hermes command"
+          className="ck-settings-wide"
+          hint="Used for analysis and research under your normal Hermes approval policy."
+          hintId={`${idPrefix}-hermes-hint`}
+        >
           <input
             id={`${idPrefix}-hermes`}
             className="ck-input ck-mono"
@@ -338,12 +333,22 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
             value={draft.hermes_command}
             onChange={event => setDraft(prev => ({ ...prev, hermes_command: event.target.value }))}
             spellCheck={false}
+            aria-describedby={`${idPrefix}-hermes-hint`}
           />
-          <span className="ck-field-hint">Used for analysis and research under your normal Hermes approval policy.</span>
-        </div>
+        </Field>
         <div className="ck-subcard ck-settings-wide">
-          <div className="ck-field">
-            <label htmlFor={`${idPrefix}-exa-key`}>Exa API key (write-only, optional)</label>
+          <Field
+            htmlFor={`${idPrefix}-exa-key`}
+            label="Exa API key (write-only, optional)"
+            hint={
+              draft.clear_exa_api_key
+                ? 'Stored Exa key will be cleared on save.'
+                : draft.exa_api_key_present
+                  ? `Stored: ${draft.exa_api_key_masked || 'present'}`
+                  : 'No Exa key stored. Direct fetching is used instead.'
+            }
+            hintId={`${idPrefix}-exa-key-status`}
+          >
             <input
               id={`${idPrefix}-exa-key`}
               className="ck-input ck-mono"
@@ -361,14 +366,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
               }
               aria-describedby={`${idPrefix}-exa-key-status`}
             />
-            <span id={`${idPrefix}-exa-key-status`} className="ck-field-hint">
-              {draft.clear_exa_api_key
-                ? 'Stored Exa key will be cleared on save.'
-                : draft.exa_api_key_present
-                  ? `Stored: ${draft.exa_api_key_masked || 'present'}`
-                  : 'No Exa key stored. Direct fetching is used instead.'}
-            </span>
-          </div>
+          </Field>
           <div className="ck-row ck-row-wrap">
             <label className="ck-check-row">
               <input
@@ -389,13 +387,13 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
         </div>
       </div>
       <div className="ck-row ck-row-wrap">
-        <button type="button" className="ck-btn" data-variant="primary" onClick={() => void save()} disabled={saving}>
+        <Button variant="primary" onClick={() => void save()} disabled={saving}>
           {saving ? 'Saving…' : 'Save settings'}
-        </button>
+        </Button>
         {onClose ? (
-          <button type="button" className="ck-btn" onClick={onClose} disabled={saving}>
+          <Button onClick={onClose} disabled={saving}>
             Cancel
-          </button>
+          </Button>
         ) : null}
       </div>
     </>
@@ -403,29 +401,15 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
 
   if (!dialog) return body
   return (
-    <div
-      className="ck-modal-backdrop"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose?.()
-      }}
-    >
-      <div
-        ref={trapRef}
-        className="ck-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        tabIndex={-1}
-      >
-        {body}
-      </div>
-    </div>
+    <Dialog title="Settings" titleId={headingId} busy={saving} onClose={onClose}>
+      {body}
+    </Dialog>
   )
 }
 
 export function SettingsPage({ ctx }) {
   const api = useMemo(() => createApi(ctx), [ctx])
+  const rootRef = useRef(null)
   const [settings, setSettings] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -450,19 +434,16 @@ export function SettingsPage({ ctx }) {
   }, [api])
 
   return (
-    <div className="ck-root ck-settings-page">
+    <div ref={rootRef} className="ck-root ck-settings-page">
       {loading ? (
-        <div className="ck-status-line" role="status" aria-live="polite">
-          Loading settings…
-        </div>
+        <StatusLine>Loading settings…</StatusLine>
       ) : null}
-      {error ? (
-        <div className="ck-alert" role="alert" data-kind="error">
-          {error}
-        </div>
-      ) : null}
+      {error ? <Alert kind="error">{error}</Alert> : null}
       {settings ? (
         <section className="ck-section" aria-labelledby="ck-settings-page-title">
+          <div className="ck-section-head">
+            <h2 id="ck-settings-page-title" className="ck-section-title">Settings</h2>
+          </div>
           <SettingsPanel
             api={api}
             initialSettings={settings}
@@ -472,6 +453,7 @@ export function SettingsPage({ ctx }) {
           />
         </section>
       ) : null}
+      <SelectionHighlight rootRef={rootRef} />
     </div>
   )
 }

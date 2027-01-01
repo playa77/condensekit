@@ -9,6 +9,8 @@ import { SourcePickerDialog, WebSourceDialog } from './components/SourcePickerDi
 import { TaskInspector } from './components/TaskInspector.jsx'
 import { TaskList } from './components/TaskList.jsx'
 import { TextToolsView } from './components/TextToolsView.jsx'
+import { SelectionHighlight } from './selection.jsx'
+import { Alert, Button, EmptyState, StatusLine } from './ui.jsx'
 import {
   activityBadgeLabel,
   buildBulkDestinationPatches,
@@ -40,6 +42,7 @@ export function Workbench({ ctx }) {
   const [activityOpen, setActivityOpen] = useState(false)
   const [view, setView] = useState('workbench')
 
+  const rootRef = useRef(null)
   const aliveRef = useRef(false)
   const pollBusyRef = useRef(false)
   const logsBusyRef = useRef(false)
@@ -531,7 +534,7 @@ export function Workbench({ ctx }) {
   const narrow = Boolean(viewport && (viewport.narrow || (typeof viewport.width === 'number' && viewport.width < 760)))
 
   return (
-    <div className="ck-root" data-narrow={narrow ? 'true' : 'false'}>
+    <div ref={rootRef} className="ck-root" data-narrow={narrow ? 'true' : 'false'}>
       <header className="ck-header">
         <div className="ck-title-wrap">
           <div className="ck-title-row">
@@ -570,63 +573,57 @@ export function Workbench({ ctx }) {
           </div>
         </div>
         <div className="ck-toolbar">
-          <button
-            type="button"
-            className="ck-btn"
+          <Button
             onClick={() => setActivityOpen(true)}
             aria-label={badge ? `Open activity, ${badge}` : 'Open activity'}
           >
             Activity
             {badge ? <span className="ck-badge">{badge}</span> : null}
-          </button>
-          <button type="button" className="ck-btn" onClick={() => setSettingsOpen(true)} disabled={!settings}>
+          </Button>
+          <Button onClick={() => setSettingsOpen(true)} disabled={!settings}>
             Settings
-          </button>
+          </Button>
         </div>
       </header>
 
-      <div className="ck-status-line" role="status" aria-live="polite">
-        {actionStatus}
-      </div>
+      <StatusLine>{actionStatus}</StatusLine>
       {connError ? (
-        <div className="ck-alert" role="alert" data-kind="error">
-          Connection error: {connError}
-        </div>
+        <Alert kind="error">Connection error: {connError}</Alert>
       ) : null}
       {actionError ? (
-        <div className="ck-alert" role="alert" data-kind="error">
-          {actionError}
-        </div>
+        <Alert kind="error">{actionError}</Alert>
       ) : null}
       {boot?.config_error || settings?.config_error ? (
-        <div className="ck-alert" role="alert" data-kind="error">
+        <Alert kind="error">
           <strong>Configuration could not be read.</strong>{' '}
           {boot?.config_error || settings?.config_error} The stored configuration has not been overwritten.
           {!resetArmed ? (
-            <button type="button" className="ck-btn" data-size="small" onClick={() => setResetArmed(true)}>
+            <Button size="small" onClick={() => setResetArmed(true)}>
               Reset to defaults…
-            </button>
+            </Button>
           ) : (
             <>
               {' '}Reset discards the unreadable configuration and all stored keys.{' '}
-              <button type="button" className="ck-btn" data-variant="danger" data-size="small" onClick={() => void resetCorruptConfiguration()}>
-                Confirm reset
-              </button>
-              <button type="button" className="ck-btn" data-size="small" onClick={() => setResetArmed(false)}>
-                Cancel
-              </button>
+              <div className="ck-row ck-row-wrap">
+                <Button variant="danger" size="small" onClick={() => void resetCorruptConfiguration()}>
+                  Confirm reset
+                </Button>
+                <Button size="small" onClick={() => setResetArmed(false)}>
+                  Cancel
+                </Button>
+              </div>
             </>
           )}
-        </div>
+        </Alert>
       ) : boot && !keyReady ? (
-        <div className="ck-alert" data-kind="warn" role="status">
+        <Alert kind="warn">
           No API key is stored for {activeLabel} and no Hermes model provider is available.{' '}
-          <button type="button" className="ck-btn" data-size="small" onClick={() => setSettingsOpen(true)}>Open settings</button>
-        </div>
+          <Button size="small" onClick={() => setSettingsOpen(true)}>Open settings</Button>
+        </Alert>
       ) : null}
 
       {!boot ? (
-        <div className="ck-empty">{connError ? 'Could not load the CondenseKit backend.' : 'Loading CondenseKit…'}</div>
+        <EmptyState>{connError ? 'Could not load the CondenseKit backend.' : 'Loading CondenseKit…'}</EmptyState>
       ) : (
         <>
           <div
@@ -637,10 +634,10 @@ export function Workbench({ ctx }) {
             hidden={view !== 'workbench'}
           >
             <div className="ck-add-toolbar" role="toolbar" aria-label="Add to tasks">
-              <button type="button" className="ck-btn" onClick={() => setActiveDialog('files')}>Add files…</button>
-              <button type="button" className="ck-btn" onClick={() => setActiveDialog('folder')}>Add folder…</button>
-              <button type="button" className="ck-btn" onClick={() => setActiveDialog('web')}>Add web page…</button>
-              <button type="button" className="ck-btn" onClick={() => setActiveDialog('youtube')}>Add YouTube…</button>
+              <Button onClick={() => setActiveDialog('files')}>Add files…</Button>
+              <Button onClick={() => setActiveDialog('folder')}>Add folder…</Button>
+              <Button onClick={() => setActiveDialog('web')}>Add web page…</Button>
+              <Button onClick={() => setActiveDialog('youtube')}>Add YouTube…</Button>
             </div>
             <div className="ck-workbench-grid">
               <TaskList
@@ -762,6 +759,7 @@ export function Workbench({ ctx }) {
         onRevealPath={path => void revealPath(path)}
         runBusy={runBusy}
       />
+      <SelectionHighlight rootRef={rootRef} />
     </div>
   )
 }

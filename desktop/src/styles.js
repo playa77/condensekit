@@ -33,10 +33,10 @@ export const CSS = `
 .ck-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ck-view-tabs,.ck-tabs{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--ck-border);
   border-radius:7px;background:var(--ck-panel);align-self:flex-start}
-.ck-tab{border:0;border-radius:5px;background:none;color:var(--ck-text-2);padding:4px 10px;font:inherit;
+.ck-tab{border:1px solid transparent;border-radius:5px;background:none;color:var(--ck-text-2);padding:4px 10px;font:inherit;
   font-size:12px;font-weight:500;cursor:pointer}
 .ck-tab:hover{background:var(--ck-hover);color:var(--ck-text)}
-.ck-tab[data-active="true"]{background:var(--ck-panel-2);color:var(--ck-text);border:1px solid var(--ck-border)}
+.ck-tab[data-active="true"]{background:var(--ck-panel-2);color:var(--ck-text);border-color:var(--ck-border)}
 .ck-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;
   border:1px solid var(--ck-border);background:var(--ck-panel);color:var(--ck-text-2);
   border-radius:999px;padding:2px 8px;font-size:11px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -57,7 +57,7 @@ export const CSS = `
 .ck-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;
   border:1px solid var(--ck-border);border-radius:5px;background:var(--ck-panel-2);color:var(--ck-text);cursor:pointer;font:inherit}
 .ck-icon-btn:hover:not(:disabled){background:var(--ck-hover)}
-.ck-icon-btn:disabled{opacity:.4;cursor:not-allowed}
+.ck-icon-btn:disabled{opacity:.48;cursor:not-allowed}
 .ck-add-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid var(--ck-border);
   border-radius:9px;background:var(--ck-panel)}
 .ck-section{display:flex;flex-direction:column;gap:10px;min-width:0;
@@ -75,9 +75,7 @@ export const CSS = `
 .ck-alert[data-kind="warn"]{border-color:var(--ck-warning);color:var(--ck-warning)}
 .ck-alert[data-kind="ok"]{border-color:var(--ck-success);color:var(--ck-success)}
 .ck-alert p{margin:0}
-.ck-modal-backdrop.ck-clear-dialog-backdrop{background:transparent}
-.ck-clear-dialog-backdrop::before{content:"";position:absolute;inset:0;background:var(--ui-bg-chrome,var(--ui-bg-editor));opacity:.45}
-.ck-clear-dialog-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ck-row-end{justify-content:flex-end}
 .ck-status-line{font-size:12px;color:var(--ck-text-2)}
 .ck-view-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ck-workbench-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.9fr);gap:12px;align-items:start}
@@ -92,7 +90,10 @@ export const CSS = `
 .ck-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ck-copy-control{display:inline-flex;align-items:center;gap:6px}
 .ck-copy-status{font-size:11px;color:var(--ck-success)}
+.ck-copy-status:empty{display:none}
+.ck-copy-status[data-tone="error"]{color:var(--ck-danger)}
 .ck-field > label,.ck-label{font-size:11px;font-weight:600;color:var(--ck-text-2)}
+.ck-required{color:var(--ck-danger)}
 .ck-field-hint{font-size:11px;color:var(--ck-text-3)}
 .ck-field-hint[data-tone="error"]{color:var(--ck-danger)}
 .ck-input{width:100%;min-width:0;min-height:30px;padding:5px 8px;border-radius:6px;
@@ -143,7 +144,7 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-x{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;
   border:0;border-radius:4px;background:none;color:var(--ck-text-3);cursor:pointer;font:inherit;line-height:1}
 .ck-x:hover:not(:disabled){background:var(--ck-hover);color:var(--ck-text)}
-.ck-x:disabled{opacity:.4;cursor:not-allowed}
+.ck-x:disabled{opacity:.48;cursor:not-allowed}
 .ck-badge{display:inline-flex;align-items:center;border:1px solid var(--ck-border);border-radius:5px;
   padding:1px 6px;font-size:10px;line-height:1.5;color:var(--ck-text-2);white-space:nowrap}
 .ck-badge[data-status="ok"],.ck-badge[data-status="done"],.ck-badge[data-status="completed"]{color:var(--ck-success);border-color:var(--ck-success)}
@@ -171,20 +172,22 @@ button.ck-history-row:hover{border-color:var(--ck-border-strong);background:var(
 .ck-log-line[data-status="SKIPPED"] .ck-log-status,.ck-log-line[data-status="CANCELLED"] .ck-log-status{color:var(--ck-text-3)}
 .ck-log-text{color:var(--ck-text);min-width:0}
 .ck-text-tools .ck-textarea-code{min-height:300px}
-.ck-textarea-wrap{position:relative;display:flex;min-width:0}
-.ck-textarea-wrap > textarea{width:100%}
-.ck-textarea-wrap > .ck-selection-mirror{position:absolute;margin:0;padding:5px 8px;border:0;min-height:0;overflow:hidden;resize:none;background:transparent;color:transparent;overflow-wrap:break-word;word-break:normal;tab-size:4;pointer-events:none;user-select:none}
-.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;padding:1px 0}
+.ck-selection-mirror{position:fixed;margin:0;border:0;overflow:hidden;background:transparent;color:transparent;
+  pointer-events:none;user-select:none;box-sizing:border-box;z-index:calc(var(--z-modal,130) + 2)}
+.ck-selection-mirror-mark{background:var(--ck-accent);color:var(--ck-bg);border-radius:2px;
+  -webkit-box-decoration-break:clone;box-decoration-break:clone}
+.ck-selection-overlay{position:fixed;inset:0;pointer-events:none;z-index:calc(var(--z-modal,130) + 2)}
+.ck-selection-overlay-rect{position:fixed;background:var(--ck-accent);opacity:.45;border-radius:2px}
 .ck-stack-grow{flex:1 1 auto;min-width:0}
 .ck-hidden{display:none !important}
 .ck-modal-backdrop{position:fixed;inset:0;top:var(--titlebar-band-height,0px);z-index:var(--z-modal,130);
-  display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;
-  background:var(--ui-bg-chrome,var(--ui-bg-editor))}
+  display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto;background:transparent}
+.ck-modal-backdrop::before{content:"";position:fixed;inset:0;background:var(--ui-bg-chrome,var(--ui-bg-editor));opacity:.45;pointer-events:none}
 :root[data-shell='portal'] .ck-modal-backdrop{top:calc(var(--portal-workspace-inset-top,0px) + 1px + var(--portal-chat-bar-height,0px))}
-.ck-modal{width:min(760px,100%);display:flex;flex-direction:column;gap:10px;border:1px solid var(--ck-border-strong);
+.ck-modal{position:relative;z-index:1;width:min(760px,100%);display:flex;flex-direction:column;gap:10px;border:1px solid var(--ck-border-strong);
   background:var(--ui-bg-elevated,var(--ck-panel));color:var(--ck-text);border-radius:12px;padding:14px;
   box-shadow:0 12px 40px var(--ck-border-strong)}
-.ck-modal.ck-clear-dialog{position:relative;z-index:1;width:min(420px,100%)}
+.ck-modal.ck-clear-dialog{width:min(420px,100%)}
 .ck-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ck-modal-head h2{margin:0;font-size:16px}
 .ck-settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}

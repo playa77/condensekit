@@ -3,6 +3,19 @@
 All notable changes are recorded here. Versions follow Semantic Versioning for
 the plugin's public package and HTTP contracts.
 
+## [Unreleased]
+
+Project-wide text selection visibility.
+
+### Changed
+
+- The approved Text tools selection mirror and visual style now apply project-wide to all text inputs and textareas, including Text tools, web/YouTube URL input, research instructions, Activity log filtering and Settings text fields.
+- Selectable read-only text uses the same accent-background and contrasting-text selection colors through the CSS Custom Highlight API.
+
+### Fixed
+
+- Selected text remains visible and aligned while the native right-click context menu takes focus, without replacing the Text tools implementation or introducing a different selection style.
+
 ## [1.0.0-rc.9] — 2026-12-31
 
 Text tools UI consistency and copy action.

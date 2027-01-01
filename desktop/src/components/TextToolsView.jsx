@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { errorMessage } from '../helpers.js'
+import { SelectableTextarea } from '../selection.jsx'
 
 const ACTIONS = {
   translate: {
@@ -107,14 +108,11 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [copied, setCopied] = useState(false)
-  const [selectionOverlay, setSelectionOverlay] = useState(null)
   const [job, setJob] = useState(null)
   const [startingAction, setStartingAction] = useState('')
   const [cancelling, setCancelling] = useState(false)
   const pollBusyRef = useRef(false)
   const copyTimerRef = useRef(null)
-  const textareaRef = useRef(null)
-  const mirrorRef = useRef(null)
 
   const activeJob = job && ['queued', 'running'].includes(job.status) ? job : null
   const busy = Boolean(startingAction || activeJob)
@@ -134,7 +132,6 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
 
   useEffect(() => {
     setCopied(false)
-    setSelectionOverlay(null)
     return () => {
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current)
@@ -142,35 +139,6 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
       }
     }
   }, [text])
-
-  useEffect(() => {
-    if (!selectionOverlay) return undefined
-    const clear = () => setSelectionOverlay(null)
-    const onKeyDown = event => {
-      if (['Escape', 'Enter', ' ', 'Tab'].includes(event.key)) clear()
-    }
-    document.addEventListener('pointerdown', clear, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('blur', clear)
-    return () => {
-      document.removeEventListener('pointerdown', clear, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('blur', clear)
-    }
-  }, [selectionOverlay])
-
-  useLayoutEffect(() => {
-    if (!selectionOverlay) return
-    const textarea = textareaRef.current
-    const mirror = mirrorRef.current
-    if (!textarea || !mirror) return
-    mirror.style.left = `${textarea.clientLeft}px`
-    mirror.style.top = `${textarea.clientTop}px`
-    mirror.style.width = `${textarea.clientWidth}px`
-    mirror.style.height = `${textarea.clientHeight}px`
-    mirror.scrollTop = textarea.scrollTop
-    mirror.scrollLeft = textarea.scrollLeft
-  }, [selectionOverlay, text])
 
   useEffect(() => {
     if (!activeJob) return undefined
@@ -311,34 +279,15 @@ export function TextToolsView({ ctx, api, onStatusChange }) {
             </button>
           </div>
         </div>
-        <div className="ck-textarea-wrap">
-          <textarea
-            ref={textareaRef}
-            id="ck-text-tools-input"
-            className="ck-input ck-textarea-code"
-            value={text}
-            onChange={event => setText(event.target.value)}
-            onPointerDown={event => {
-              if (event.button !== 2) return
-              // The host context menu takes focus, which hides a textarea's native
-              // selection highlight; mirror the selected range while the menu is open.
-              const target = event.currentTarget
-              const start = target.selectionStart ?? 0
-              const end = target.selectionEnd ?? 0
-              setSelectionOverlay(end > start ? { start, end } : null)
-            }}
-            disabled={busy}
-            aria-describedby="ck-text-tools-hint"
-            spellCheck
-          />
-          {selectionOverlay ? (
-            <div
-              ref={mirrorRef}
-              className="ck-textarea-code ck-selection-mirror"
-              aria-hidden="true"
-            >{text.slice(0, selectionOverlay.start)}<span className="ck-selection-mirror-mark">{text.slice(selectionOverlay.start, selectionOverlay.end)}</span>{text.slice(selectionOverlay.end)}</div>
-          ) : null}
-        </div>
+        <SelectableTextarea
+          id="ck-text-tools-input"
+          className="ck-input ck-textarea-code"
+          value={text}
+          onChange={event => setText(event.target.value)}
+          disabled={busy}
+          aria-describedby="ck-text-tools-hint"
+          spellCheck
+        />
         <span id="ck-text-tools-hint" className="ck-field-hint">
           The current box content stays in memory while this tab is open; reloading or restarting clears it.
         </span>

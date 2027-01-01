@@ -344,7 +344,7 @@ export function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix
         </div>
         <div className="ck-subcard ck-settings-wide">
           <div className="ck-field">
-            <label htmlFor={`${idPrefix}-exa-key`}>Exa API key (write-only, optional)</label>
+            <label htmlFor={`${idPrefix}-exa-key`}>Exa API key</label>
             <input
               id={`${idPrefix}-exa-key`}
               className="ck-input ck-mono"

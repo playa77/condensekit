@@ -9,11 +9,13 @@ Project-wide text selection visibility.
 
 ### Changed
 
+- Removed the `(write-only, optional)` qualifier from the Settings **Exa API key** label.
 - The approved Text tools selection mirror and visual style now apply project-wide to all text inputs and textareas, including Text tools, web/YouTube URL input, research instructions, Activity log filtering and Settings text fields.
 - Selectable read-only text uses the same accent-background and contrasting-text selection colors through the CSS Custom Highlight API.
 
 ### Fixed
 
+- YouTube transcript fetching now uses another available manual or generated caption track instead of failing when no English track exists, while still preferring a manual English track when present.
 - Selected text remains visible and aligned while the native right-click context menu takes focus, without replacing the Text tools implementation or introducing a different selection style.
 
 ## [1.0.0-rc.9] — 2026-12-31

@@ -1377,7 +1377,7 @@ function SettingsPanel({ api, initialSettings, onSaved, onClose, idPrefix, headi
       ] }),
       /* @__PURE__ */ jsxs2("div", { className: "ck-subcard ck-settings-wide", children: [
         /* @__PURE__ */ jsxs2("div", { className: "ck-field", children: [
-          /* @__PURE__ */ jsx2("label", { htmlFor: `${idPrefix}-exa-key`, children: "Exa API key (write-only, optional)" }),
+          /* @__PURE__ */ jsx2("label", { htmlFor: `${idPrefix}-exa-key`, children: "Exa API key" }),
           /* @__PURE__ */ jsx2(
             "input",
             {

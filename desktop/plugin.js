@@ -605,7 +605,7 @@ function defaultDraftForOperation(entry, operation) {
   const draft = draftFromEntry(entry);
   draft.operation = operation;
   if (operation === "summarize" && !draft.ratios.length && !String(draft.wordTarget ?? "").trim() && !draft.analyze) {
-    draft.ratios = ["10x"];
+    draft.ratios = ["5x"];
   }
   if (operation === "translate" && !["auto", "en", "de"].includes(draft.language)) {
     draft.language = "auto";
@@ -2094,7 +2094,7 @@ import { jsx as jsx6, jsxs as jsxs6 } from "react/jsx-runtime";
 function newTaskDraft() {
   return {
     operation: "summarize",
-    ratios: ["10x"],
+    ratios: ["5x"],
     wordTarget: "",
     analyze: false,
     language: "auto",
@@ -2115,7 +2115,7 @@ function TaskOptionsFields({
   function changeOperation(value) {
     const patch = { operation: value };
     if (value === "summarize" && !(draft.ratios || []).length && !String(draft.wordTarget ?? "").trim() && !draft.analyze) {
-      patch.ratios = ["10x"];
+      patch.ratios = ["5x"];
     }
     onChange(patch);
   }
@@ -2517,9 +2517,7 @@ function WebSourceDialog({
 }) {
   const isYouTube = kind === "youtube";
   const trapRef = useFocusTrap(true, onClose);
-  const [urlText, setUrlText] = useState4(
-    () => isYouTube ? String(settings?.last_youtube_url || "") : String(settings?.last_web_url || "")
-  );
+  const [urlText, setUrlText] = useState4("");
   const [destination, setDestination] = useState4(() => String(settings?.last_folder || ""));
   const [draft, setDraft] = useState4(() => newTaskDraft());
   const [error, setError] = useState4("");
@@ -2556,10 +2554,8 @@ function WebSourceDialog({
     }
     setBusy(true);
     try {
-      if (onPersistSetting) {
-        onPersistSetting(isYouTube ? { last_youtube_url: urlText } : { last_web_url: urlText });
-      }
       await onAddTask(entry);
+      setUrlText("");
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -2600,7 +2596,6 @@ function WebSourceDialog({
                   className: "ck-input ck-textarea",
                   value: urlText,
                   onChange: (event) => setUrlText(event.target.value),
-                  onBlur: () => onPersistSetting?.(isYouTube ? { last_youtube_url: urlText } : { last_web_url: urlText }),
                   placeholder: isYouTube ? "https://www.youtube.com/watch?v=… or 11-character ID" : "https://example.com/article",
                   rows: 3
                 }
@@ -2794,7 +2789,7 @@ function TaskInspector({
     setDraft((prev) => {
       const next = { ...prev, operation: nextOperation };
       if (nextOperation === "summarize" && !(next.ratios || []).length && !String(next.wordTarget ?? "").trim() && !next.analyze) {
-        next.ratios = ["10x"];
+        next.ratios = ["5x"];
       }
       return next;
     });

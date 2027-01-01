@@ -25,6 +25,7 @@ def test_fresh_config_uses_plugin_settings_without_keys(tmp_path):
     config_store = ConfigStore(settings, secrets, legacy_path=tmp_path / "missing.json")
     data = config_store.load()
     assert data["schema_version"] == 2
+    assert data["last_ratios"] == [5]
     assert data["providers"]["openrouter"]["model_id"] == "z-ai/glm-5.3-flash"
     stored = settings.values["config"]
     assert isinstance(stored, dict) and stored["schema_version"] == 2
@@ -47,6 +48,8 @@ def test_v1_migration_and_legacy_url_repair():
     assert migrated["last_ratios"] == [20]
     assert migrated["providers"]["opencode_go"]["base_url"] == "https://opencode.ai/inference/go/openai/v1"
     assert migrated["providers"]["opencode_go"]["model_id"] == "glm-5.3-flash"
+    fallback = migrate_config({"schema_version": 1, "last_ratio": "invalid"})
+    assert fallback["last_ratios"] == [5]
 
 
 @pytest.mark.parametrize("model", ["bare-model", "/bad", "bad/"])

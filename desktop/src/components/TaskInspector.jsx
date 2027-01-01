@@ -184,7 +184,7 @@ export function TaskInspector({
         !String(next.wordTarget ?? '').trim() &&
         !next.analyze
       ) {
-        next.ratios = ['10x']
+        next.ratios = ['5x']
       }
       return next
     })

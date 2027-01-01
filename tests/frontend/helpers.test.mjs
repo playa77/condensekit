@@ -523,7 +523,7 @@ test('task drafts and bulk payloads validate through the shared entry builder', 
   assert.equal(patches[0].id, 'e1')
   assert.equal(patches[0].patch.operation, 'proofread')
   assert.equal(patches[1].patch.operation, 'proofread')
-  assert.equal(buildOperationPatch(entries[1], 'summarize').targets[0], '10x')
+  assert.equal(buildOperationPatch(entries[1], 'summarize').targets[0], '5x')
   const destPatches = buildBulkDestinationPatches(entries, '/tmp/out')
   assert.equal(destPatches[1].patch.destination, '/tmp/out')
   assert.throws(() => buildBulkDestinationPatches(entries, 'relative'), /absolute folder path/)

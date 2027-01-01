@@ -685,7 +685,7 @@ function defaultDraftForOperation(entry, operation) {
   const draft = draftFromEntry(entry)
   draft.operation = operation
   if (operation === 'summarize' && !draft.ratios.length && !String(draft.wordTarget ?? '').trim() && !draft.analyze) {
-    draft.ratios = ['10x']
+    draft.ratios = ['5x']
   }
   if (operation === 'translate' && !['auto', 'en', 'de'].includes(draft.language)) {
     draft.language = 'auto'

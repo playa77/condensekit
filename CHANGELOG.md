@@ -9,6 +9,8 @@ Project-wide text selection visibility.
 
 ### Changed
 
+- Task dialogs now default to the 5× summary ratio instead of 10×; the stored `last_ratios` default is now `[5]`.
+- Web and YouTube URL inputs now start empty and no longer restore or persist previous URLs; a successful **Add task** clears the input.
 - Removed the `(write-only, optional)` qualifier from the Settings **Exa API key** label.
 - The approved Text tools selection mirror and visual style now apply project-wide to all text inputs and textareas, including Text tools, web/YouTube URL input, research instructions, Activity log filtering and Settings text fields.
 - Selectable read-only text uses the same accent-background and contrasting-text selection colors through the CSS Custom Highlight API.

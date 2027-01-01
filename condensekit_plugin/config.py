@@ -38,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": 2,
     "active_provider": "openrouter",
     "last_folder": "",
-    "last_ratios": [10],
+    "last_ratios": [5],
     "ratio_tolerance_pct": 15,
     "max_ratio_retries": 2,
     "context_window_tokens": 32000,
@@ -139,7 +139,7 @@ def migrate_config(raw: Any) -> dict[str, Any]:
     if version == 1:
         if "last_ratio" in data and "last_ratios" not in data:
             r = data.pop("last_ratio")
-            data["last_ratios"] = [r] if isinstance(r, int) else [10]
+            data["last_ratios"] = [r] if isinstance(r, int) else [5]
         # Legacy single-model configurations used one flat model/base/key pair.
         if "model_id" in data or "base_url" in data or "api_key" in data:
             active = data.get("active_provider", "openrouter")

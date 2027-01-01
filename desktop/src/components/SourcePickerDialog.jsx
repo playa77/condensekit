@@ -421,9 +421,7 @@ export function WebSourceDialog({
 }) {
   const isYouTube = kind === 'youtube'
   const trapRef = useFocusTrap(true, onClose)
-  const [urlText, setUrlText] = useState(() =>
-    isYouTube ? String(settings?.last_youtube_url || '') : String(settings?.last_web_url || '')
-  )
+  const [urlText, setUrlText] = useState('')
   const [destination, setDestination] = useState(() => String(settings?.last_folder || ''))
   const [draft, setDraft] = useState(() => newTaskDraft())
   const [error, setError] = useState('')
@@ -463,10 +461,8 @@ export function WebSourceDialog({
     }
     setBusy(true)
     try {
-      if (onPersistSetting) {
-        onPersistSetting(isYouTube ? { last_youtube_url: urlText } : { last_web_url: urlText })
-      }
       await onAddTask(entry)
+      setUrlText('')
       onClose()
     } catch (err) {
       setError(errorMessage(err))
@@ -506,7 +502,6 @@ export function WebSourceDialog({
             className="ck-input ck-textarea"
             value={urlText}
             onChange={event => setUrlText(event.target.value)}
-            onBlur={() => onPersistSetting?.(isYouTube ? { last_youtube_url: urlText } : { last_web_url: urlText })}
             placeholder={isYouTube ? 'https://www.youtube.com/watch?v=… or 11-character ID' : 'https://example.com/article'}
             rows={3}
           />

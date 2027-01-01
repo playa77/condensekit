@@ -4,7 +4,7 @@ import { OperationFields } from './OperationFields.jsx'
 export function newTaskDraft() {
   return {
     operation: 'summarize',
-    ratios: ['10x'],
+    ratios: ['5x'],
     wordTarget: '',
     analyze: false,
     language: 'auto',
@@ -31,7 +31,7 @@ export function TaskOptionsFields({
       !String(draft.wordTarget ?? '').trim() &&
       !draft.analyze
     ) {
-      patch.ratios = ['10x']
+      patch.ratios = ['5x']
     }
     onChange(patch)
   }

@@ -699,9 +699,12 @@ def _fetch_oembed_title(video_id: str, *, cancel: object = None) -> str:
     raise TranscriptError("Could not look up the YouTube video title.")
 
 
-def _select_english_transcript(transcript_list: Any) -> Any:
-    manual: list[tuple[str, Any]] = []
-    generated: list[tuple[str, Any]] = []
+def _select_transcript(transcript_list: Any) -> Any:
+    """Choose the best available caption track, preferring manual English."""
+    manual_english: list[tuple[str, Any]] = []
+    manual_other: list[Any] = []
+    generated_english: list[tuple[str, Any]] = []
+    generated_other: list[Any] = []
     try:
         iterable: Any = iter(transcript_list)
     except TypeError:
@@ -716,23 +719,32 @@ def _select_english_transcript(transcript_list: Any) -> Any:
         if not isinstance(code, str):
             continue
         lower = code.lower()
-        if not (lower == "en" or lower.startswith("en-") or lower.startswith("en_")):
-            continue
+        is_english = lower == "en" or lower.startswith("en-") or lower.startswith("en_")
         is_generated = bool(
             getattr(item, "is_generated", False) or getattr(item, "isGenerated", False)
         )
-        (generated if is_generated else manual).append((code, item))
+        if is_english:
+            (generated_english if is_generated else manual_english).append((code, item))
+        else:
+            (generated_other if is_generated else manual_other).append(item)
 
-    def choose(candidates: list[tuple[str, Any]]) -> Any:
+    def choose_english(candidates: list[tuple[str, Any]]) -> Any:
         for code, item in candidates:
             if code.lower() == "en":
                 return item
         return candidates[0][1] if candidates else None
 
-    selected = choose(manual)
+    selected = choose_english(manual_english)
     if selected is not None:
         return selected
-    return choose(generated)
+    if manual_other:
+        return manual_other[0]
+    selected = choose_english(generated_english)
+    if selected is not None:
+        return selected
+    if generated_other:
+        return generated_other[0]
+    return None
 
 
 def _snippet_fields(item: object) -> tuple[str, float, float]:
@@ -906,7 +918,7 @@ def _map_transcript_exception(exc: Exception) -> TranscriptError:
         or "NoTranscriptReturned" in names
         or "no transcripts were found" in lower
     ):
-        return TranscriptError("No English captions are available for this YouTube video.")
+        return TranscriptError("No captions are available for this YouTube video.")
     if "InvalidVideoId" in names:
         return TranscriptError("The YouTube video identifier is invalid.")
     if "VideoUnavailable" in names or "no longer available" in lower:
@@ -961,7 +973,7 @@ def _transcript_api_class() -> Any:
     return getattr(_youtube_transcript_api, "YouTubeTranscriptApi", _ORIGINAL_TRANSCRIPT_API)
 
 
-def _fetch_english_transcript(
+def _fetch_transcript(
     video_id: str,
     *,
     cancel: object = None,
@@ -979,10 +991,10 @@ def _fetch_english_transcript(
                 fetched = api.fetch(video_id, languages=["en"])
             else:
                 transcript_list = api.list(video_id)
-                selected: Any = _select_english_transcript(transcript_list)
+                selected: Any = _select_transcript(transcript_list)
                 if selected is None:
                     raise TranscriptError(
-                        "No English captions are available for this YouTube video."
+                        "No captions are available for this YouTube video."
                     )
                 raw_selected_code = getattr(selected, "language_code", None)
                 if isinstance(raw_selected_code, str) and raw_selected_code:
@@ -1039,7 +1051,7 @@ def fetch_youtube(
     *,
     cancel: object = None,
 ) -> TranscriptResult:
-    """Fetch an English YouTube transcript into a reusable capture."""
+    """Fetch a YouTube transcript into a reusable capture."""
     _check_cancel(cancel)
     video_id = parse_video_id(ref)
     logger.info("YouTube transcript START video=%s", video_id)
@@ -1060,7 +1072,7 @@ def fetch_youtube(
             capture_path=capture_path,
         )
 
-    text, language_code, generated = _fetch_english_transcript(video_id, cancel=cancel)
+    text, language_code, generated = _fetch_transcript(video_id, cancel=cancel)
     logger.info(
         "YouTube transcript OK video=%s language=%s generated=%s chars=%d",
         video_id, language_code, generated, len(text),

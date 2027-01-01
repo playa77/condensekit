@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from youtube_transcript_api import NoTranscriptFound
 
 from condensekit_plugin import acquisition
 from condensekit_plugin.errors import (
@@ -458,80 +459,186 @@ def test_clean_transcript_removes_rollover_and_makes_paragraphs() -> None:
     assert "\n\n" in cleaned
 
 
-def test_caption_track_preference_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_transcript_uses_standard_fetch_with_browser_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(acquisition, "_mark_youtube_request", lambda gap, cancel=None: None)
+    instances: list[object] = []
+
+    class FakeList:
+        def __iter__(self):
+            return iter([])
+
+    class FakeApi:
+        def __init__(self, http_client=None) -> None:
+            self.http_client = http_client
+            self.fetch_languages: list[object] = []
+            self.list_calls = 0
+            instances.append(self)
+
+        def fetch(self, video_id: str, languages=None):
+            self.fetch_languages.append(languages)
+            return {
+                "snippets": [{"text": "Standard line", "start": 0, "duration": 2}],
+                "language_code": "en",
+                "is_generated": False,
+            }
+
+        def list(self, video_id: str):
+            self.list_calls += 1
+            return FakeList()
+
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", FakeApi)
+    text, code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
+    api = instances[0]
+    assert text == "Standard line"
+    assert code == "en"
+    assert generated_flag is False
+    assert api.fetch_languages == [["en"]]
+    assert api.list_calls == 0
+    assert api.http_client is not None
+    headers = api.http_client.headers
+    assert headers["User-Agent"].startswith("Mozilla/5.0")
+    assert "text/html" in headers["Accept"]
+    assert headers["Accept-Language"] == "en-US,en;q=0.9"
+
+
+def test_transcript_falls_back_to_manual_track_after_no_transcript_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(acquisition, "_mark_youtube_request", lambda gap, cancel=None: None)
 
-    class FakeTranscript:
-        def __init__(self, code: str, generated: bool, snippets: list[dict]) -> None:
+    class FakeTrack:
+        def __init__(self, code: str, generated: bool, line: str) -> None:
             self.language_code = code
             self.is_generated = generated
-            self.snippets = snippets
+            self.line = line
             self.fetched = False
 
         def fetch(self):
             self.fetched = True
             return {
-                "snippets": self.snippets,
+                "snippets": [{"text": self.line, "start": 0, "duration": 2}],
                 "language_code": self.language_code,
                 "is_generated": self.is_generated,
             }
 
     class FakeList:
-        def __init__(self, tracks: list[FakeTranscript]) -> None:
+        def __init__(self, tracks: list[FakeTrack]) -> None:
             self.tracks = tracks
 
         def __iter__(self):
             return iter(self.tracks)
 
-    manual = FakeTranscript("en", False, [{"text": "Manual line", "start": 0, "duration": 2}])
-    generated = FakeTranscript("en", True, [{"text": "Generated line", "start": 0, "duration": 2}])
-    german = FakeTranscript("de", False, [{"text": "Hallo", "start": 0, "duration": 2}])
+    generated = FakeTrack("de", True, "Erzeugt")
+    manual = FakeTrack("de", False, "Hallo")
+    listing = FakeList([generated, manual])
+    instances: list[object] = []
 
     class FakeApi:
-        def __init__(self, tracks):
-            self.tracks = tracks
+        def __init__(self, http_client=None) -> None:
+            self.fetch_languages: list[object] = []
+            self.list_calls = 0
+            instances.append(self)
+
+        def fetch(self, video_id: str, languages=None):
+            self.fetch_languages.append(languages)
+            raise NoTranscriptFound(video_id, languages or [], listing)
 
         def list(self, video_id: str):
-            return FakeList(self.tracks)
+            self.list_calls += 1
+            return listing
 
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([generated, manual]))
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", FakeApi)
     text, code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
-    assert text == "Manual line"
-    assert code == "en"
-    assert generated_flag is False
-    assert manual.fetched and not generated.fetched
-
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([generated]))
-    text, _code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
-    assert text == "Generated line"
-    assert generated_flag is True
-
-    german_generated = FakeTranscript("de", True, [{"text": "Erzeugt", "start": 0, "duration": 2}])
-
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([german, manual]))
-    text, code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
-    assert text == "Manual line"
-    assert code == "en"
-    assert generated_flag is False
-
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([generated, german]))
-    text, code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
+    api = instances[0]
     assert text == "Hallo"
     assert code == "de"
     assert generated_flag is False
+    assert manual.fetched and not generated.fetched
+    assert api.fetch_languages == [["en"]]
+    assert api.list_calls == 1
 
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([german_generated]))
+
+def test_transcript_fallback_uses_generated_track_or_reports_no_captions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(acquisition, "_mark_youtube_request", lambda gap, cancel=None: None)
+
+    class FakeTrack:
+        language_code = "de"
+        is_generated = True
+
+        def fetch(self):
+            return {
+                "snippets": [{"text": "Erzeugt", "start": 0, "duration": 2}],
+                "language_code": "de",
+                "is_generated": True,
+            }
+
+    class FakeList:
+        def __init__(self, tracks: list[FakeTrack]) -> None:
+            self.tracks = tracks
+
+        def __iter__(self):
+            return iter(self.tracks)
+
+    available_tracks: list[FakeTrack] = [FakeTrack()]
+
+    class FakeApi:
+        def __init__(self, http_client=None) -> None:
+            self.tracks = available_tracks
+            self.fetch_calls = 0
+            self.list_calls = 0
+
+        def fetch(self, video_id: str, languages=None):
+            self.fetch_calls += 1
+            raise NoTranscriptFound(video_id, languages or [], FakeList(self.tracks))
+
+        def list(self, video_id: str):
+            self.list_calls += 1
+            return FakeList(self.tracks)
+
+    apis: list[FakeApi] = []
+
+    def make_api(http_client=None) -> FakeApi:
+        api = FakeApi(http_client=http_client)
+        apis.append(api)
+        return api
+
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", make_api)
     text, code, generated_flag = acquisition._fetch_transcript("dQw4w9WgXcQ")
     assert text == "Erzeugt"
     assert code == "de"
     assert generated_flag is True
+    assert apis[-1].fetch_calls == 1
+    assert apis[-1].list_calls == 1
 
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([]))
+    available_tracks.clear()
     with pytest.raises(TranscriptError, match="No captions are available"):
         acquisition._fetch_transcript("dQw4w9WgXcQ")
 
-    empty_track = FakeTranscript("en", False, [])
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi([empty_track]))
+
+def test_transcript_rejects_empty_standard_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(acquisition, "_mark_youtube_request", lambda gap, cancel=None: None)
+
+    class FakeApi:
+        def __init__(self, http_client=None) -> None:
+            pass
+
+        def fetch(self, video_id: str, languages=None):
+            return {
+                "snippets": [],
+                "language_code": "en",
+                "is_generated": False,
+            }
+
+        def list(self, video_id: str):
+            raise AssertionError("list must not be called for an empty standard fetch")
+
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", FakeApi)
     with pytest.raises(TranscriptError, match="empty transcript"):
         acquisition._fetch_transcript("dQw4w9WgXcQ")
 
@@ -558,15 +665,31 @@ def test_fetch_youtube_saves_non_english_transcript_metadata(
             return iter([GermanTrack()])
 
     class FakeApi:
+        def __init__(self, http_client=None) -> None:
+            self.calls: list[str] = []
+
+        def fetch(self, video_id: str, languages=None):
+            self.calls.append("fetch")
+            raise NoTranscriptFound(video_id, languages or [], FakeList())
+
         def list(self, video_id: str):
+            self.calls.append("list")
             return FakeList()
 
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: FakeApi())
+    apis: list[FakeApi] = []
+
+    def make_api(http_client=None) -> FakeApi:
+        api = FakeApi(http_client=http_client)
+        apis.append(api)
+        return api
+
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", make_api)
     result = acquisition.fetch_youtube("dQw4w9WgXcQ", tmp_path)
     assert result.text == "Hallo Welt"
     assert result.language_code == "de"
     assert result.generated is False
     assert result.capture_path.read_text(encoding="utf-8") == "Hallo Welt"
+    assert apis[-1].calls == ["fetch", "list"]
 
 
 def test_transcript_error_mapping() -> None:
@@ -598,19 +721,19 @@ def test_caption_throttle_retries_then_maps(
     throttle_cls = type("IpBlocked", (Exception,), {})
 
     class RetryApi:
-        def __init__(self) -> None:
-            self.list_calls = 0
+        def __init__(self, http_client=None) -> None:
+            self.fetch_calls = 0
 
-        def list(self, video_id: str):
-            self.list_calls += 1
+        def fetch(self, video_id: str, languages=None):
+            self.fetch_calls += 1
             raise throttle_cls("video-id")
 
     api = RetryApi()
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: api)
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda **kwargs: api)
     with pytest.raises(TranscriptError, match="rate-limiting"):
         acquisition._fetch_transcript("dQw4w9WgXcQ")
     assert waits == [10.0, 30.0]
-    assert api.list_calls == 3
+    assert api.fetch_calls == 3
 
 
 def test_twitter_title_retry_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -728,29 +851,22 @@ def test_youtube_requests_share_a_20_second_global_gap_even_on_retries(
     assert acquisition._fetch_oembed_title("dQw4w9WgXcQ") == "Video Title"
     assert gaps == [20.0]
 
-    class FakeTrack:
-        language_code = "en"
-        is_generated = False
-
-        def fetch(self):
-            return {"snippets": [{"text": "Caption line", "start": 0, "duration": 2}]}
-
-    class FakeList:
-        def __iter__(self):
-            return iter([FakeTrack()])
-
     class ThrottledThenOkApi:
-        def __init__(self) -> None:
+        def __init__(self, http_client=None) -> None:
             self.calls = 0
 
-        def list(self, video_id: str):
+        def fetch(self, video_id: str, languages=None):
             self.calls += 1
             if self.calls < 3:
                 raise type("IpBlocked", (Exception,), {})(video_id)
-            return FakeList()
+            return {
+                "snippets": [{"text": "Caption line", "start": 0, "duration": 2}],
+                "language_code": "en",
+                "is_generated": False,
+            }
 
     api = ThrottledThenOkApi()
-    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda: api)
+    monkeypatch.setattr(acquisition, "YouTubeTranscriptApi", lambda **kwargs: api)
     gaps.clear()
     text, _code, _generated = acquisition._fetch_transcript("dQw4w9WgXcQ")
     assert text == "Caption line"

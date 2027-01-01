@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 import youtube_transcript_api as _youtube_transcript_api
 from bs4 import BeautifulSoup
-from youtube_transcript_api import YouTubeTranscriptApi
+from youtube_transcript_api import NoTranscriptFound, YouTubeTranscriptApi
 
 from .errors import (
     Cancelled,
@@ -699,52 +699,35 @@ def _fetch_oembed_title(video_id: str, *, cancel: object = None) -> str:
     raise TranscriptError("Could not look up the YouTube video title.")
 
 
-def _select_transcript(transcript_list: Any) -> Any:
-    """Choose the best available caption track, preferring manual English."""
-    manual_english: list[tuple[str, Any]] = []
-    manual_other: list[Any] = []
-    generated_english: list[tuple[str, Any]] = []
-    generated_other: list[Any] = []
+def _youtube_http_session() -> Any:
+    """Give the transcript library the same browser-like session as the original app."""
+    from requests import Session
+
+    session = Session()
+    session.headers.update(
+        {
+            "User-Agent": BROWSER_USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": WEB_ACCEPT_LANGUAGE,
+        }
+    )
+    return session
+
+
+def _select_fallback_transcript(transcript_list: Any) -> Any:
+    """Choose the first manual capture track, otherwise the first available track."""
     try:
-        iterable: Any = iter(transcript_list)
+        tracks = list(iter(transcript_list))
     except TypeError:
         if hasattr(transcript_list, "find_transcript"):
             return transcript_list.find_transcript(["en"])
         return None
-
-    for item in iterable:
-        code = getattr(item, "language_code", None)
-        if not isinstance(code, str):
-            code = getattr(item, "languageCode", None)
-        if not isinstance(code, str):
-            continue
-        lower = code.lower()
-        is_english = lower == "en" or lower.startswith("en-") or lower.startswith("en_")
-        is_generated = bool(
+    for item in tracks:
+        if not bool(
             getattr(item, "is_generated", False) or getattr(item, "isGenerated", False)
-        )
-        if is_english:
-            (generated_english if is_generated else manual_english).append((code, item))
-        else:
-            (generated_other if is_generated else manual_other).append(item)
-
-    def choose_english(candidates: list[tuple[str, Any]]) -> Any:
-        for code, item in candidates:
-            if code.lower() == "en":
-                return item
-        return candidates[0][1] if candidates else None
-
-    selected = choose_english(manual_english)
-    if selected is not None:
-        return selected
-    if manual_other:
-        return manual_other[0]
-    selected = choose_english(generated_english)
-    if selected is not None:
-        return selected
-    if generated_other:
-        return generated_other[0]
-    return None
+        ):
+            return item
+    return tracks[0] if tracks else None
 
 
 def _snippet_fields(item: object) -> tuple[str, float, float]:
@@ -982,20 +965,19 @@ def _fetch_transcript(
         _check_cancel(cancel)
         _mark_youtube_request(YOUTUBE_REQUEST_GAP, cancel)
         try:
-            api: Any = _transcript_api_class()()
-            direct_fetch = not hasattr(api, "list")
+            api: Any = _transcript_api_class()(http_client=_youtube_http_session())
             fetched: Any
             selected_code: str = "en"
             selected_generated = False
-            if direct_fetch:
+            try:
                 fetched = api.fetch(video_id, languages=["en"])
-            else:
+            except NoTranscriptFound:
+                if not hasattr(api, "list"):
+                    raise
                 transcript_list = api.list(video_id)
-                selected: Any = _select_transcript(transcript_list)
+                selected: Any = _select_fallback_transcript(transcript_list)
                 if selected is None:
-                    raise TranscriptError(
-                        "No captions are available for this YouTube video."
-                    )
+                    raise
                 raw_selected_code = getattr(selected, "language_code", None)
                 if isinstance(raw_selected_code, str) and raw_selected_code:
                     selected_code = raw_selected_code
